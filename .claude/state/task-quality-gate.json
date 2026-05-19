@@ -88,5 +88,10 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T11:28:35Z"
+  },
+  "v1.2: proactive hint system (UsageTracker + recommend_next + nextActions)": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T13:02:21Z"
   }
 }

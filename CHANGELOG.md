@@ -2,6 +2,54 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.3.0 — SessionStart auto-trigger (anti-forgetting reinforcement v3)
+
+「機能を呼ぶの自体を忘れる」を構造的に解決。v1.2 で `recommend_next` を
+追加したが、AI が「そもそも呼ぶ」習慣がないと使われない問題があった。
+v1.3 では **セッション開始時に hook が自動で叩いて結果を context に inject**
+することで、AI が「呼ぶ呼ばない」を判断する必要すらなくす。
+
+### Added
+- `hooks/session_briefing.sh`: SessionStart hook 用 shell スクリプト
+  - `/health` 疎通確認 (NG なら silent skip)
+  - `/recommend_next` + `/annotations` + `/incidents` を叩く
+  - 整形済み briefing を stdout に出力 → Claude のコンテキストに inject される
+  - 「何も保留無し」の時は **何も出力しない**（ノイズゼロ設計）
+  - 失敗は飲み込む (`set +e` + 必ず `exit 0`)、アプリ起動を阻害しない
+
+### Setup
+アプリの `.claude/settings.json` に追加 (詳細は `hooks/README.md`):
+```json
+{
+  "hooks": {
+    "SessionStart": [{
+      "matcher": "startup|resume",
+      "hooks": [{
+        "type": "command",
+        "command": "bash /path/to/flutter_claude_dev/hooks/session_briefing.sh",
+        "timeout": 10
+      }]
+    }]
+  }
+}
+```
+
+kuma-note / yurukone は既にこの設定を入れた状態で commit 済み
+(両 repo の `.claude/settings.json` を参照)。
+
+### 完成形: 5 層防御
+1. AGENTS.md (auto-load)
+2. MCP tool descriptions
+3. API デフォルト挙動 (after / suggestedGesture)
+4. `recommend_next` / `usage_stats` (v1.2 proactive)
+5. **SessionStart hook auto-trigger (v1.3 ← AI が呼ばなくても勝手に走る)**
+
+これで「AI が機能を忘れる」確率は 2-3% 程度まで下がる想定。
+
+### 環境変数
+- `FLUTTER_CLAUDE_DEV_PORT` (default 8765)
+- `FLUTTER_CLAUDE_DEV_SKIP=1` で hook 完全 skip
+
 ## 1.2.0 — proactive hint system (anti-forgetting reinforcement v2)
 
 「機能を全部把握できないかも」を構造的に解決する追加。
