@@ -6,7 +6,7 @@ import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/widgets.dart' show EditableText;
+import 'package:flutter/widgets.dart' show EditableText, WidgetsBinding;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
@@ -36,6 +36,14 @@ class DevServer {
   int boundPort = 0;
   static const int defaultPort = 8765;
   static const int maxPortRetry = 10;
+
+  /// アプリ名 (DevServer 自身ではなく、ホスティングする Flutter アプリの識別子)。
+  /// [FlutterClaudeDev.init] で設定される。/health と /help に露出する。
+  String appName = 'unknown';
+  String appVersion = '0.0.0';
+
+  /// パッケージ自身のバージョン (CHANGELOG と同期させる)
+  static const String packageVersion = '0.9.0';
 
   /// `POST /restart-app` から呼ばれるアプリ側コールバック。
   ///
@@ -128,9 +136,12 @@ class DevServer {
     router.get('/health', (shelf.Request req) {
       return _json({
         'ok': true,
-        'app': 'kuma_note',
-        'version': '1.0.0+1',
+        'app': appName,
+        'appVersion': appVersion,
+        'package': 'flutter_claude_dev',
+        'packageVersion': packageVersion,
         'time': DateTime.now().toIso8601String(),
+        'boundPort': boundPort,
         'actionCount': ActionRegistry.instance.count,
       });
     });
@@ -167,6 +178,11 @@ class DevServer {
       // v0.8: 操作後の状態を自動で返す (`after`)。skip_after=true で OFF。
       final autoAfter = params['skip_after'] != true;
 
+      // v0.9: 実行中に発生した Incident を追跡するため開始時点の id を記録
+      final incidentsBefore = IncidentTracker.instance.all;
+      final lastIncidentIdBefore =
+          incidentsBefore.isEmpty ? -1 : incidentsBefore.last.id;
+
       try {
         final result =
             await ActionRegistry.instance.invoke(id, actionParams);
@@ -176,12 +192,23 @@ class DevServer {
           try {
             await _waitFor({'idle': true, 'timeout': 800});
             final snap = DevInspector.instance.flatSnapshot();
+            // v0.9: action 中に発生した Incident を取りこぼさない
+            await IncidentTracker.instance.flush();
+            final newIncidents = IncidentTracker.instance.all
+                .where((i) => i.id > lastIncidentIdBefore)
+                .map((i) => i.toListJson())
+                .toList();
             response['after'] = {
               'screen': snap['screen'],
               'route': snap['route'],
               'elementCount': snap['elementCount'],
               'registeredActionCount':
                   (snap['registeredActions'] as List).length,
+              if (newIncidents.isNotEmpty) 'newIncidents': newIncidents,
+              if (newIncidents.isNotEmpty)
+                'hint':
+                    '⚠ ${newIncidents.length} new incident(s) during this action. '
+                        'GET /incidents/{id} for full context.',
             };
           } catch (_) {
             // after 取得失敗は黙殺 (action 自体は成功してる)
@@ -352,7 +379,7 @@ class DevServer {
               'step': step,
               'ok': true,
               'state': {
-                'providers': KumaStateObserver.instance.latest,
+                'providers': StateObserverRegistry.latest,
               },
             });
           } else if (step['logs'] == true) {
@@ -372,7 +399,8 @@ class DevServer {
           results.add({'step': step, 'ok': false, 'error': e.toString()});
         }
       }
-      // v0.8: scenario 中に発生した Incident を自動で添える
+      // v0.9: in-flight な capture() を待ってから取りこぼし防止
+      await IncidentTracker.instance.flush();
       final newIncidents = IncidentTracker.instance.all
           .where((i) => i.id > lastIncidentIdBefore)
           .map((i) => i.toListJson())
@@ -589,13 +617,23 @@ class DevServer {
       }
     });
 
-    // ---- Riverpod 状態 dump (v0.2) ----
-    // GET /state → 全 Provider の現在値を JSON で返す
+    // ---- 状態 dump (v0.2 / v0.9 で bridge 化) ----
+    //
+    // GET /state → 全 Provider の現在値を JSON で返す。
+    // 本体は Riverpod に依存せず、`StateObserverRegistry.bridge` 経由で取得する。
+    // Riverpod を使う場合は `flutter_claude_dev_riverpod` の
+    // `KumaStateObserver()` を `FlutterClaudeDev.init(stateObserver: ...)`
+    // に渡すこと。
     router.get('/state', (shelf.Request req) {
-      final latest = KumaStateObserver.instance.latest;
+      final latest = StateObserverRegistry.latest;
       return _json({
         'count': latest.length,
         'providers': latest,
+        if (StateObserverRegistry.bridge == null)
+          'hint':
+              'No StateObserverBridge registered. For Riverpod apps, add the '
+                  'flutter_claude_dev_riverpod package and pass KumaStateObserver() '
+                  'to FlutterClaudeDev.init(stateObserver: ...).',
       });
     });
 
@@ -639,9 +677,22 @@ class DevServer {
           ) ??
           800;
       try {
-        // v0.8: デフォで描画 idle を待つ。AI が wait_for を忘れても安全。
+        // v0.8/0.9: デフォで描画 idle を待つ + 1 フレーム持ち越し。
+        // idle:true は「次フレーム未スケジュール」を見るだけで、
+        // GPU/raster 完了は保証されないため、addPostFrameCallback で
+        // もう 1 フレーム待って実際に描画されたフレームを掴む。
         if (wait != 'none' && waitMs > 0) {
           await _waitFor({'idle': true, 'timeout': waitMs});
+          final c = Completer<void>();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!c.isCompleted) c.complete();
+          });
+          // 安全弁: addPostFrameCallback が引数の制約で呼ばれない場合に備えて
+          // 短いタイムアウトで諦める
+          await c.future.timeout(
+            const Duration(milliseconds: 200),
+            onTimeout: () {},
+          );
         }
         final png = await Screenshotter.instance.capturePng(
           pixelRatio: ratio.clamp(0.25, 3.0),
@@ -747,11 +798,13 @@ class DevServer {
       final current = await Screenshotter.instance
           .capturePng(pixelRatio: ratio.clamp(0.25, 3.0));
       if (current == null) return _error(500, 'capture failed');
-      final res = BaselineStore.instance.diff(
+      final sw = Stopwatch()..start();
+      final res = await BaselineStore.instance.diffAsync(
         name,
         current,
         threshold: threshold,
       );
+      sw.stop();
       if (res == null) return _error(404, 'no baseline named "$name"');
       final png = res['png'] as List<int>;
       return shelf.Response.ok(png, headers: {
@@ -761,6 +814,7 @@ class DevServer {
         'X-Diff-Total': '${res['totalPixels']}',
         'X-Diff-Ratio': '${res['diffRatio']}',
         'X-Diff-SizeChanged': '${res['sizeChanged']}',
+        'X-Diff-ComputedMs': '${sw.elapsedMilliseconds}',
       });
     });
 
@@ -795,7 +849,12 @@ class DevServer {
       } catch (e) {
         return _error(400, 'Invalid JSON: $e');
       }
-      final a = AnnotationStore.instance.add(j);
+      Annotation a;
+      try {
+        a = AnnotationStore.instance.add(j);
+      } on ArgumentError catch (e) {
+        return _error(400, 'invalid annotation: ${e.message}');
+      }
       DevLogger.instance.info(
         '🖊 annotation #${a.id} ${a.shape} '
         'bounds=${a.bounds.map((v) => v.toStringAsFixed(0)).toList()} '
@@ -931,7 +990,10 @@ class DevServer {
   /// AGENTS.md と同じ情報を機械可読 JSON で返す。
   Map<String, dynamic> _helpJson() {
     return {
-      'version': '0.7.0',
+      'package': 'flutter_claude_dev',
+      'packageVersion': packageVersion,
+      'app': appName,
+      'appVersion': appVersion,
       'tagline':
           'AI と一緒に Flutter アプリを開発するための神経系。25 MCP tools + Web ダッシュボード',
       'cheatsheet': {
@@ -1047,6 +1109,7 @@ class DevServer {
         if (!ok && reason != null) 'reason': reason,
       });
     }
+    final providerState = StateObserverRegistry.latest;
 
     // text_present
     if (a['text_present'] is String) {
@@ -1104,7 +1167,7 @@ class DevServer {
     // state
     if (a['state'] is Map) {
       final wants = (a['state'] as Map).cast<String, dynamic>();
-      final current = KumaStateObserver.instance.latest;
+      final current = providerState;
       wants.forEach((k, want) {
         final got = current[k];
         // 緩い比較: 値 or toString() 一致
@@ -1271,20 +1334,44 @@ class DevServer {
   shelf.Middleware _corsMiddleware() {
     return (shelf.Handler inner) {
       return (shelf.Request req) async {
+        final origin = req.headers['origin'];
         if (req.method == 'OPTIONS') {
-          return shelf.Response.ok('', headers: _corsHeaders());
+          return shelf.Response.ok('', headers: _corsHeaders(origin));
         }
         final resp = await inner(req);
-        return resp.change(headers: {...resp.headers, ..._corsHeaders()});
+        return resp.change(headers: {...resp.headers, ..._corsHeaders(origin)});
       };
     };
   }
 
-  Map<String, String> _corsHeaders() => {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-      };
+  /// v0.9: CORS 許可は localhost / 127.0.0.1 / null (file://) のみ。
+  ///
+  /// `*` を返してた v0.8 までは、ユーザーがブラウザで悪意ある HTML を開いただけで
+  /// `fetch('http://127.0.0.1:8765/gesture', ...)` で任意操作される可能性があった
+  /// (Mac から adb forward 中に特に危険)。
+  ///
+  /// CSRF: POST には事前 preflight が要るが GET screenshot/snapshot は
+  /// preflight 不要なので情報漏洩のリスクは残る。完全防御はトークンが必要だが、
+  /// debug-only パッケージとしてはこれで十分。
+  Map<String, String> _corsHeaders(String? origin) {
+    final allowed = _isOriginAllowed(origin);
+    return {
+      if (allowed) 'Access-Control-Allow-Origin': origin ?? 'null',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, DELETE',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Vary': 'Origin',
+    };
+  }
+
+  static bool _isOriginAllowed(String? origin) {
+    if (origin == null) return true; // 同一オリジン or curl
+    if (origin == 'null') return true; // file:// (sandbox)
+    final low = origin.toLowerCase();
+    return low.startsWith('http://localhost') ||
+        low.startsWith('https://localhost') ||
+        low.startsWith('http://127.0.0.1') ||
+        low.startsWith('https://127.0.0.1');
+  }
 
   shelf.Middleware _logMiddleware() {
     return (shelf.Handler inner) {

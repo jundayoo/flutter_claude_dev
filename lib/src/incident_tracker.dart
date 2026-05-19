@@ -141,8 +141,7 @@ class IncidentTracker {
 
       Map<String, dynamic>? state;
       try {
-        state =
-            Map<String, dynamic>.from(KumaStateObserver.instance.latest);
+        state = Map<String, dynamic>.from(StateObserverRegistry.latest);
       } catch (e) {
         captureErrors.add('state: $e');
       }
@@ -204,4 +203,10 @@ class IncidentTracker {
   void clear() {
     _incidents.clear();
   }
+
+  /// in-flight な `capture()` の完了を待つ。
+  /// `attachErrorHandlers` 側からは capture が `unawaited` で呼ばれるため、
+  /// scenario 終了時 / バッチテスト終了時に **新規 Incident をすべて見える化** したい
+  /// 呼び出し側はこれを await することで race を回避できる。
+  Future<void> flush() => _captureLock;
 }

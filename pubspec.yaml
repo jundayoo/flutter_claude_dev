@@ -14,8 +14,10 @@ dependencies:
   shelf_router: ^1.1.4
   shelf_web_socket: ^3.0.0
   web_socket_channel: ^3.0.0
-  flutter_riverpod: ^3.0.0
   image: ^4.0.0
+  # NOTE: flutter_riverpod was removed in v0.9 to make state observation
+  # optional. Use the companion package `flutter_claude_dev_riverpod` if
+  # your app uses Riverpod and you want /state to dump provider values.
 
 dev_dependencies:
   flutter_test:

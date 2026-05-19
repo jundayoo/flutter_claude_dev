@@ -38,5 +38,45 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T10:47:29Z"
+  },
+  "v0.9-1: FlutterClaudeDev.init() 統合API + ハードコード除去": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:13:17Z"
+  },
+  "v0.9-2: GestureSimulator 座標系修正": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:13:40Z"
+  },
+  "v0.9-3: scenario newIncidents の race 修正": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:13:51Z"
+  },
+  "v0.9-4: action after に incidents 差分追加": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:14:10Z"
+  },
+  "v0.9-5: screenshot を次フレーム持ち越し再判定に": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:14:34Z"
+  },
+  "v0.9-6: CORS allow-list": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:15:00Z"
+  },
+  "v0.9-7: AnnotationStore 入力検証": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:15:30Z"
+  },
+  "v0.9-8: baseline_diff を isolate に逃がす": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:16:07Z"
   }
 }

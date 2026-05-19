@@ -9,8 +9,16 @@ import 'package:flutter/widgets.dart';
 /// GestureBinding.handlePointerEvent を直接叩いて、tap / long press / swipe
 /// などを実機の指タッチと同等にシミュレートする。
 ///
-/// 座標は **物理ピクセル** で指定 (実機の logical px に devicePixelRatio
-/// を掛けたもの)。スクショの座標と一致するよう /gesture 側で変換。
+/// **座標は論理ピクセル (logical pixel)**。`Screenshotter` の screenSize や
+/// `DevInspector.flatSnapshot` の bounds と同じ座標系。devicePixelRatio
+/// での変換は不要。
+///
+/// 例: snapshot で `bounds:[71, 487, 77, 18]` だった要素の中心は
+///     (71+77/2, 487+18/2) = (109.5, 496) → そのまま tap() に投げる。
+///
+/// 内部実装: `PointerDownEvent.position` は logical pixel を期待しており、
+/// Flutter の Gesture system がそれを RenderObject の hit-test に解決する。
+/// adb shell input tap (こちらは **物理ピクセル**) とは異なる点に注意。
 class GestureSimulator {
   GestureSimulator._();
   static final GestureSimulator instance = GestureSimulator._();

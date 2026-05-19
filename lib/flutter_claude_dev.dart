@@ -11,6 +11,7 @@
 library flutter_claude_dev;
 
 export 'src/action_registry.dart';
+export 'src/flutter_claude_dev_init.dart';
 export 'src/annotation_store.dart';
 export 'src/baseline_store.dart';
 export 'src/dev_inspector.dart';

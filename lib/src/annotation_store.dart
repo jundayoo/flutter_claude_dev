@@ -96,13 +96,79 @@ class AnnotationStore {
     return null;
   }
 
+  /// 許容する shape (それ以外は ArgumentError)
+  static const allowedShapes = {
+    'rect', 'arrow', 'freehand', 'point', 'circle'
+  };
+
+  /// note の最大文字数 (UTF-16 単位)。これ以上は ArgumentError。
+  static const int maxNoteLen = 2000;
+
+  /// path 点数の上限 (freehand で「永遠にドラッグ」を防ぐ)
+  static const int maxPathPoints = 2000;
+
   Annotation add(Map<String, dynamic> json) {
+    _validate(json);
     final a = Annotation.fromJson(json, _nextId++);
     _items.add(a);
     while (_items.length > maxItems) {
       _items.removeAt(0);
     }
     return a;
+  }
+
+  /// 入力検証。問題があれば ArgumentError を投げる (DevServer 側で 400 を返す)。
+  static void _validate(Map<String, dynamic> json) {
+    final shape = json['shape'] as String?;
+    if (shape == null) {
+      throw ArgumentError('"shape" is required');
+    }
+    if (!allowedShapes.contains(shape)) {
+      throw ArgumentError(
+          '"shape" must be one of $allowedShapes, got "$shape"');
+    }
+
+    final bounds = json['bounds'];
+    if (bounds is! List || bounds.length != 4) {
+      throw ArgumentError('"bounds" must be [x, y, w, h]');
+    }
+    for (final v in bounds) {
+      if (v is! num) {
+        throw ArgumentError('"bounds" elements must be number');
+      }
+    }
+
+    final note = json['note'];
+    if (note != null) {
+      if (note is! String) {
+        throw ArgumentError('"note" must be string');
+      }
+      if (note.length > maxNoteLen) {
+        throw ArgumentError(
+            '"note" too long (max $maxNoteLen chars, got ${note.length})');
+      }
+    }
+
+    final path = json['path'];
+    if (path != null) {
+      if (path is! List) {
+        throw ArgumentError('"path" must be array of [x,y] points');
+      }
+      if (path.length > maxPathPoints) {
+        throw ArgumentError(
+            '"path" too long (max $maxPathPoints points, got ${path.length})');
+      }
+      for (final p in path) {
+        if (p is! List || p.length != 2) {
+          throw ArgumentError('each path point must be [x, y]');
+        }
+        for (final v in p) {
+          if (v is! num) {
+            throw ArgumentError('path coords must be number');
+          }
+        }
+      }
+    }
   }
 
   bool remove(int id) {

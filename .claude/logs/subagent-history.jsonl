@@ -9,3 +9,9 @@
 {"event":"subagent_stop","timestamp":"2026-05-19T09:54:50Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
 {"event":"subagent_stop","timestamp":"2026-05-19T10:35:06Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
 {"event":"subagent_stop","timestamp":"2026-05-19T10:36:32Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
+{"event":"subagent_stop","timestamp":"2026-05-19T10:48:12Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
+{"event":"subagent_stop","timestamp":"2026-05-19T10:51:37Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
+{"event":"subagent_stop","timestamp":"2026-05-19T11:04:38Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
+{"event":"subagent_start","timestamp":"2026-05-19T11:07:08Z","agent_id":"unknown"}
+{"event":"subagent_stop","timestamp":"2026-05-19T11:09:23Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
+{"event":"subagent_stop","timestamp":"2026-05-19T11:10:23Z","agent_id":"unknown","transcript_path":"","transcript_preview":""}
