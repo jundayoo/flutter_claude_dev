@@ -2,6 +2,40 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.1.0 — Kuma widget collection promoted
+
+kuma_note のローカル実装だった **Kuma* widget 群** を本体パッケージに昇格。
+複数アプリで再利用可能になり、KumaInteractive の手書きボイラープレートが
+1 行 wrap で済むようになった。
+
+### Added (新規 export)
+- `KumaAction`: タップ可能ボタン (1 行 wrap で AI から見える)
+- `KumaCell`: 状態を持つタップ可能要素 (グリッドのセル等)
+- `KumaInput`: テキスト入力 (AI が `{text: "..."}` で値設定可)
+- `KumaPicker`: 選択肢から 1 つ選ぶ要素
+- `KumaSlider`: 連続値操作 (BPM, Volume 等)
+- `KumaToggle`: ON/OFF 切り替え
+
+### Migration
+- `kuma_note/lib/core/widgets/kuma_*.dart` を削除済
+- 16 ファイルの import を一括で `package:flutter_claude_dev/flutter_claude_dev.dart`
+  に書き換え
+- ビルド・実行に影響なし
+
+### 使い方
+```dart
+// Before (KumaInteractive 手書き 30 行)
+class _MyButtonState extends State<MyButton> implements KumaInteractive { ... }
+
+// After (1 行 wrap)
+KumaAction(
+  id: 'submit',
+  label: '送信',
+  onTap: _submit,
+  child: ElevatedButton(...),
+)
+```
+
 ## 1.0.0
 
 v0.9 から内容変更なし。テスト + example + ドキュメントを揃え、`pub.dev` 公開可能水準に到達したマイルストーンとして 1.0 リリース。

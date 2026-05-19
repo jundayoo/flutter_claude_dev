@@ -23,3 +23,13 @@ export 'src/incident_tracker.dart';
 export 'src/screenshotter.dart';
 export 'src/state_observer.dart';
 export 'src/text_input_helper.dart';
+
+// v1.1: Kuma* widget collection (kuma_note から昇格)
+// `mcp call tap {id: "..."}` で意味的に操作可能な Widget 群。
+// 通常の Material widget を 1 行で wrap するだけで AI から見えるようになる。
+export 'src/widgets/kuma_action.dart';
+export 'src/widgets/kuma_cell.dart';
+export 'src/widgets/kuma_input.dart';
+export 'src/widgets/kuma_picker.dart';
+export 'src/widgets/kuma_slider.dart';
+export 'src/widgets/kuma_toggle.dart';
