@@ -46,8 +46,12 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="screenshot",
             description=(
-                "Take a screenshot of the current Flutter app screen. "
-                "Returns PNG image. Optionally specify pixelRatio (default 1.0)."
+                "Take a screenshot of the current Flutter app screen.\n"
+                "BEST PRACTICE: call wait_for {idle:true} BEFORE this when "
+                "you've just triggered a navigation or animation, otherwise "
+                "you'll capture a half-rendered frame.\n"
+                "Use ratio (0.25-3.0, default 1.0) to trade size vs detail. "
+                "0.6 is plenty for AI visual inspection."
             ),
             inputSchema={
                 "type": "object",
@@ -107,7 +111,12 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="tap",
             description=(
-                "Tap a UI element by its registered ID (from list_actions)."
+                "Tap a UI element by its registered ID (from list_actions).\n"
+                "BEST PRACTICE: if you're going to tap then check, wrap "
+                "everything in `scenario` instead — it's 1 round trip and "
+                "you can chain tap → wait_for → snapshot in one call.\n"
+                "For unregistered widgets (no ID), use `gesture` with x,y "
+                "obtained from `find_elements`."
             ),
             inputSchema={
                 "type": "object",
@@ -139,7 +148,12 @@ async def list_tools() -> list[Tool]:
             name="logs",
             description=(
                 "Get recent log entries from the Flutter app (DevLogger). "
-                "Default returns last 50 entries."
+                "Default returns last 50 entries.\n"
+                "BEST PRACTICE: pass `tag` to filter (e.g. 'AI', 'Audio', "
+                "'FlutterError'). Unfiltered logs include DevServer access "
+                "logs which are usually noise.\n"
+                "For uncaught errors, prefer `get_incidents` — it bundles "
+                "screenshot + UI snapshot + state + logs in one shot."
             ),
             inputSchema={
                 "type": "object",
@@ -211,7 +225,12 @@ async def list_tools() -> list[Tool]:
         ),
         Tool(
             name="health",
-            description="Check that the DevServer is reachable and responsive.",
+            description=(
+                "Check that the DevServer is reachable and responsive. "
+                "Returns app name, version, time, and action count. "
+                "USE THIS FIRST in every new session to confirm the bridge "
+                "to the device is alive."
+            ),
             inputSchema={"type": "object", "properties": {}},
         ),
         Tool(
@@ -253,7 +272,11 @@ async def list_tools() -> list[Tool]:
             name="gesture",
             description=(
                 "Send a touch gesture at logical coordinates. "
-                "type=tap|double_tap|long_press|swipe|drag."
+                "type=tap|double_tap|long_press|swipe|drag.\n"
+                "BEST PRACTICE: don't guess coordinates. First call "
+                "`find_elements` (with text/intent/type) to get the bounds, "
+                "then tap the center of those bounds.\n"
+                "For registered Kuma widgets, prefer the ID-based `tap` tool."
             ),
             inputSchema={
                 "type": "object",
@@ -280,8 +303,12 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Get human-drawn annotations on the dashboard screenshot. "
                 "Each annotation has a bounds rectangle, an optional note "
-                "(e.g. 'add a button here'), and the captured screen name. "
-                "Use this to receive visual UI-direction from the human."
+                "(e.g. 'add a button here'), and the captured screen name.\n"
+                "CALL THIS AT THE START of every session to see if the human "
+                "left visual instructions. They are higher priority than "
+                "anything else in the queue — the human invested effort to "
+                "draw it. After implementing, call `delete_annotation` to "
+                "clear it."
             ),
             inputSchema={"type": "object", "properties": {}},
         ),
@@ -304,7 +331,11 @@ async def list_tools() -> list[Tool]:
             description=(
                 "List captured incidents (uncaught errors with full context: "
                 "screenshot, UI snapshot, provider state, recent logs). "
-                "Optionally fetch one by id."
+                "Optionally fetch one by id.\n"
+                "WHEN TO USE: any time something seems wrong, OR at session "
+                "start to see if there were past crashes. Don't try to "
+                "reproduce a bug from scratch — the incident already has the "
+                "exact scene frozen."
             ),
             inputSchema={
                 "type": "object",
@@ -322,7 +353,9 @@ async def list_tools() -> list[Tool]:
                 "  type: 'TextField'        Widget of that type appears\n"
                 "  id: 'submit-button'     Registered action with that id appears\n"
                 "  idle: true              UI is idle (no scheduled frames)\n"
-                "Optional: timeout (ms, default 5000), interval (ms), exact (bool)."
+                "Optional: timeout (ms, default 5000), interval (ms), exact (bool).\n"
+                "USE INSTEAD OF SLEEP. Never `Future.delayed` or shell `sleep`. "
+                "After tap/navigation: `wait_for {idle:true}` before screenshot/snapshot."
             ),
             inputSchema={
                 "type": "object",

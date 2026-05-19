@@ -1,0 +1,167 @@
+# AGENTS.md — Flutter アプリ開発のとき必ず読む
+
+> このファイルは Claude Code / Codex / Cursor 等の AI コーディング Agent が
+> 自動で読み込む位置に置かれる。**Flutter アプリ作業時、最初にこれを参照する**。
+
+## TL;DR
+
+Flutter アプリで作業中、curl や bash で `adb` を叩く前に **MCP `flutter-claude-dev`** の 25 tools が
+使えないか考える。ほぼ全部代替がある。具体的には:
+
+| やりたいこと | 使うもの |
+|---|---|
+| 画面を見たい | `screenshot` |
+| 画面に何があるか | `snapshot` |
+| 全 Widget 階層 | `tree` |
+| Provider 値 | `state` |
+| 押せる場所一覧 | `list_actions` |
+| 要素を探す | `find_elements`（**`intent:"送信"` 系を使え**） |
+| 登録ボタン押す | `tap` |
+| 座標タップ / スワイプ | `gesture` |
+| テキスト入力 | `input_text` |
+| 待つ | `wait_for`（**sleep禁止**） |
+| 連続操作 | `scenario`（**1リクエストにまとめる**） |
+| クラッシュ調査 | `get_incidents` |
+| ログ | `logs`（`tag` でフィルタ） |
+| 人間の指示 | `get_annotations`（**毎ターン頭で確認**） |
+| 視覚回帰 | `baseline_save` / `baseline_diff` |
+| アプリ再起動 | `restart_app`（adb 経由・hard） |
+| Hot Reload | `hot_reload`（`flutter run` 必須） |
+
+## 起動チェックリスト（毎セッション最初）
+
+1. **`mcp call flutter-claude-dev/health`** で疎通確認
+2. **`mcp call flutter-claude-dev/get_annotations`** で人間の指示が残ってないか確認
+3. **`mcp call flutter-claude-dev/get_incidents`** で前回のクラッシュ確認
+
+人間が annotation を残してたら、**何より先にそれを読む**。「ここにボタン追加」が
+スクショ + 座標 + 注釈で書かれてる。それを無視して別作業に行くのは最悪パターン。
+
+## 大原則（破ると痛い目を見る）
+
+### ❌ `sleep`/`Future.delayed` を使わない → ✅ `wait_for`
+
+```
+❌ "5秒待ってからスクショ" → sleep 5; screenshot
+✅ wait_for {idle: true}; screenshot
+✅ wait_for {text: "完了"}; screenshot
+```
+
+sleep はヤマカン。短すぎると半端な画面、長すぎると無駄時間。`wait_for` は条件を満たした
+瞬間に進む。
+
+### ❌ 操作 → 別の curl で確認 → ✅ `scenario` でまとめる
+
+```
+❌ tap → curl screenshot → curl snapshot → 別の tap → …
+✅ scenario [{tap}, {wait_for}, {snapshot:true}, {tap}, {wait_for}, {snapshot:true}]
+```
+
+scenario は 1 リクエストで完結する。ログも結果も全部 1 レスポンス。
+ネットワーク往復が減る、状態の取りこぼしも防げる。
+
+### ❌ 座標を勘で叩く → ✅ `find_elements` で取得
+
+```
+❌ tap at (200, 400) ← だいたいここ…
+✅ find_elements {intent: "送信"} → 返ってきた bounds の中心を tap
+```
+
+`intent` には 送信/戻る/保存/削除/追加/再生/停止/設定/次へ/前へ/検索/メニュー の
+同義語辞書が入ってる。「送信ボタン押したい」なら `intent: "送信"` で一発。
+
+### ❌ エラー出たら諦める → ✅ `get_incidents` 即見る
+
+FlutterError は **全部自動で捕捉されて凍結保存**されてる。
+スクショ + UI snapshot + Provider 値 + 直近 50 ログがセットで残ってる。
+
+```
+mcp call get_incidents
+→ {incidents: [{id, error, screen, screenshotBytes, logCount, ...}]}
+mcp call get_incidents {id: 0, with_screenshot: true}
+→ 詳細 + base64 PNG
+```
+
+「再現できない」「原因分からない」と諦める前に必ず incident を見る。
+
+### ❌ TextField 入力にキーボードを使う → ✅ `input_text`
+
+```
+❌ ソフトキーボード経由でカチカチ
+✅ input_text {focused: true, text: "テスト"}
+✅ input_text {x: 100, y: 800, text: "..."}
+✅ input_text {index: 0, text: "..."}
+```
+
+IME を経由しないので絵文字も日本語も即入る。
+
+### ❌ 「変化してないつもり」を信じる → ✅ `baseline_diff`
+
+UI を直したつもりがない時、こっそり別画面が壊れてることがある。
+変更前に `baseline_save {name: "home_v1"}` → 変更後に `baseline_diff {name: "home_v1"}`
+で違う pixel が赤くハイライトされた PNG が返る。`X-Diff-Ratio` ヘッダで定量比較。
+
+## シーン別レシピ
+
+### A. 「画面遷移して何が起きたか確認したい」
+
+```
+scenario:
+  - tap: ボタンID
+  - wait_for: {idle: true}      ← アニメーション収まるまで
+  - snapshot: true              ← 画面構造取得
+```
+
+screenshot は **必ず** wait_for {idle:true} の後に。アニメ中だと半端な絵が取れる。
+
+### B. 「フォーム入力して送信」
+
+```
+scenario:
+  - tap: {id: input-field}      ← focus を当てる
+  - input_text: {focused: true, text: "メールアドレス"}
+  - tap: {id: submit-button}
+  - wait_for: {text: "送信完了"}
+  - assert: {screen: "ThankYouScreen"}
+```
+
+### C. 「人間が annotation 残してた」
+
+```
+1. get_annotations →  [{bounds:[50,200,100,80], note:"ここにロックボタン"}]
+2. 該当画面に遷移
+3. その bounds 周辺の Widget を find_elements で探す
+4. 注釈の意図に従って実装
+5. baseline_diff で視覚変化を確認
+6. 完了したら delete_annotation {id: 0} で消す
+```
+
+### D. 「ホットリロードしたい」
+
+```
+mcp call hot_reload
+```
+
+ただし **`flutter run -d <device>` でアプリを起動してる時のみ** 動く。
+`adb install apk` で立てたアプリには Kernel daemon が居ないので失敗する
+（"Error while starting Kernel isolate task" が返る）。失敗したら
+`restart_app` で hard restart に切り替え。
+
+## アンチパターン集
+
+| やりがち | 直すべき |
+|------|------|
+| `adb shell screencap → adb pull` | `mcp screenshot`（10倍速い、PNG返却） |
+| `adb shell input tap` | `mcp gesture {type:"tap"}` or `mcp tap` |
+| `logcat` で頑張る | `mcp logs {tag:"AI"}` |
+| `Future.delayed(Duration(seconds:5))` | `wait_for {idle:true}` or `wait_for {text:...}` |
+| 「動いたっぽいから OK」 | `assert` で機械判定する |
+| エラー黙殺 | `get_incidents` で確認 |
+| README を見ずに API 探検 | この AGENTS.md と `health` 叩け |
+
+## 困ったときの最終手段
+
+1. **`mcp call flutter-claude-dev/health`** — まず疎通確認
+2. **`/help` エンドポイント (GET)** — 全機能と使い分けが返る
+3. **Dashboard を開く** — `http://127.0.0.1:8765/` でブラウザ可視化
+4. **AGENTS.md を再読** — それがこのファイル

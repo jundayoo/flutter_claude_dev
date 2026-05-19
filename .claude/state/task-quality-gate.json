@@ -28,5 +28,15 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T10:23:52Z"
+  },
+  "v0.8-1: AGENTS.md + memory + tool description 強化": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T10:43:09Z"
+  },
+  "v0.8-2: API デフォルト挙動でベストプラクティス強制": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T10:47:29Z"
   }
 }

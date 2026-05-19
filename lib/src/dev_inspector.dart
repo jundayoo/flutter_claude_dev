@@ -267,6 +267,14 @@ class DevInspector {
           final pos = ro.localToGlobal(Offset.zero);
           cx = pos.dx + ro.size.width / 2;
           cy = pos.dy + ro.size.height / 2;
+          // v0.8: ready-to-use suggestion — そのまま gesture/tap に渡せる payload
+          dump['center'] = {'x': cx.roundToDouble(), 'y': cy.roundToDouble()};
+          dump['suggestedGesture'] = {
+            'type': 'tap',
+            'x': cx.roundToDouble(),
+            'y': cy.roundToDouble(),
+            'hint': 'POST /gesture with this body to tap the center of this element',
+          };
         }
         results.add(_FindHit(dump, cx, cy));
       }

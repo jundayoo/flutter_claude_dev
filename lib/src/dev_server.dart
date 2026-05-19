@@ -117,6 +117,13 @@ class DevServer {
       );
     });
 
+    // ---- /help: 自己説明 (v0.8) ----
+    // GET /help → 全 endpoint + best-practice cheatsheet を JSON で返す。
+    // AI が「機能を忘れた」「使い分けが不明」な時の最終手段。
+    router.get('/help', (shelf.Request req) {
+      return _json(_helpJson());
+    });
+
     // ---- 基本確認 ----
     router.get('/health', (shelf.Request req) {
       return _json({
@@ -157,10 +164,30 @@ class DevServer {
           ? (params['params'] as Map).cast<String, dynamic>()
           : <String, dynamic>{};
 
+      // v0.8: 操作後の状態を自動で返す (`after`)。skip_after=true で OFF。
+      final autoAfter = params['skip_after'] != true;
+
       try {
         final result =
             await ActionRegistry.instance.invoke(id, actionParams);
-        return _json({'ok': true, 'result': result});
+        final response = <String, dynamic>{'ok': true, 'result': result};
+
+        if (autoAfter) {
+          try {
+            await _waitFor({'idle': true, 'timeout': 800});
+            final snap = DevInspector.instance.flatSnapshot();
+            response['after'] = {
+              'screen': snap['screen'],
+              'route': snap['route'],
+              'elementCount': snap['elementCount'],
+              'registeredActionCount':
+                  (snap['registeredActions'] as List).length,
+            };
+          } catch (_) {
+            // after 取得失敗は黙殺 (action 自体は成功してる)
+          }
+        }
+        return _json(response);
       } on ActionNotFound catch (e) {
         return _error(404, e.toString());
       } catch (e, st) {
@@ -244,6 +271,12 @@ class DevServer {
       }
       final steps = (spec['steps'] as List?) ?? const [];
       final results = <Map<String, dynamic>>[];
+
+      // v0.8: scenario 実行中に発生した Incident を自動で結果に含めるため、
+      // 開始時の最大 id を覚えておく。
+      final incidentsBefore = IncidentTracker.instance.all;
+      final lastIncidentIdBefore =
+          incidentsBefore.isEmpty ? -1 : incidentsBefore.last.id;
       for (final raw in steps) {
         final step = (raw as Map).cast<String, dynamic>();
         try {
@@ -339,7 +372,22 @@ class DevServer {
           results.add({'step': step, 'ok': false, 'error': e.toString()});
         }
       }
-      return _json({'ok': true, 'count': results.length, 'steps': results});
+      // v0.8: scenario 中に発生した Incident を自動で添える
+      final newIncidents = IncidentTracker.instance.all
+          .where((i) => i.id > lastIncidentIdBefore)
+          .map((i) => i.toListJson())
+          .toList();
+
+      return _json({
+        'ok': newIncidents.isEmpty,
+        'count': results.length,
+        'steps': results,
+        if (newIncidents.isNotEmpty) 'newIncidents': newIncidents,
+        if (newIncidents.isNotEmpty)
+          'hint':
+              '⚠ ${newIncidents.length} new incident(s) occurred during this scenario. '
+                  'Inspect with GET /incidents/{id} for full context.',
+      });
     }
 
     router.post('/scenario', runScenario);
@@ -563,8 +611,15 @@ class DevServer {
       }
     });
 
-    // ---- スクショ API (v0.2) ----
-    // GET /screenshot?ratio=1.0 → 現在画面の PNG を返す
+    // ---- スクショ API (v0.2 / v0.8 で auto-idle 内蔵) ----
+    //
+    // GET /screenshot?ratio=1.0&wait=auto&waitMs=800
+    //   ratio:    pixel ratio (0.25-3.0, default 1.0)
+    //   wait:     'auto' (default) = idle 待ち実施 / 'none' = 待たない
+    //   waitMs:   idle 待ちの上限 (default 800)
+    //
+    // **Default で idle 待ちが入る**ので、AI が wait_for を忘れても
+    // 半端なフレームを掴むことが減る。緊急で skip したい時は ?wait=none。
     router.get('/screenshot', (shelf.Request req) async {
       if (!Screenshotter.instance.isReady) {
         return _error(
@@ -578,7 +633,16 @@ class DevServer {
             req.url.queryParameters['ratio'] ?? '1.0',
           ) ??
           1.0;
+      final wait = req.url.queryParameters['wait'] ?? 'auto';
+      final waitMs = int.tryParse(
+            req.url.queryParameters['waitMs'] ?? '800',
+          ) ??
+          800;
       try {
+        // v0.8: デフォで描画 idle を待つ。AI が wait_for を忘れても安全。
+        if (wait != 'none' && waitMs > 0) {
+          await _waitFor({'idle': true, 'timeout': waitMs});
+        }
         final png = await Screenshotter.instance.capturePng(
           pixelRatio: ratio.clamp(0.25, 3.0),
         );
@@ -590,6 +654,7 @@ class DevServer {
           headers: {
             'Content-Type': 'image/png',
             'Content-Length': png.length.toString(),
+            'X-Auto-Idle-Wait': wait,
           },
         );
       } catch (e, st) {
@@ -860,6 +925,85 @@ class DevServer {
     });
 
     return router;
+  }
+
+  /// `/help` の中身。「忘れさせない」ための自己説明。
+  /// AGENTS.md と同じ情報を機械可読 JSON で返す。
+  Map<String, dynamic> _helpJson() {
+    return {
+      'version': '0.7.0',
+      'tagline':
+          'AI と一緒に Flutter アプリを開発するための神経系。25 MCP tools + Web ダッシュボード',
+      'cheatsheet': {
+        'observation': {
+          'screenshot': 'GET /screenshot?ratio=N. 画面を PNG で返す。事前に wait_for {idle:true} 推奨。',
+          'snapshot': 'GET /snapshot. 画面要素の flat list (bounds + text)。AI 観測用。',
+          'tree': 'GET /tree?depth=N. 全 Widget 階層 (リッチだが重い)。',
+          'state': 'GET /state. Riverpod Provider 値 dump。',
+          'list_actions': 'GET /actions. 押せる KumaInteractive 一覧。',
+          'find_elements':
+              'GET /find?intent=送信. **intent パラメータが最強**。同義語辞書 (送信/追加/保存/削除/再生/停止 ...) で意味検索。',
+        },
+        'input': {
+          'tap': 'POST /action {id}. 登録 action を押す。',
+          'gesture':
+              'POST /gesture {type:tap|swipe|drag|long_press|double_tap, x, y, ...}. 座標は find_elements の bounds 中心を使え。',
+          'input_text':
+              'POST /input {text, focused:true | x,y | index:N, append?}. TextField に直接書き込み。',
+        },
+        'flow_control': {
+          'wait_for':
+              'POST /wait_for {text|type|id|idle:true, timeout, interval, exact?}. **sleep の代わり、絶対これ使え**。',
+          'scenario':
+              'POST /scenario {steps:[...]}. **複数操作はバラさず必ずまとめる**。step shapes: {id,params?} / {wait:ms} / {wait_for:{...}} / {gesture:{...}} / {snapshot:true} / {state:true} / {logs:true,n?} / {assert:{...}}',
+        },
+        'quality_assurance': {
+          'incidents':
+              'GET /incidents. **エラー時の現場凍結**: スクショ + snapshot + state + 直近50ログ。FlutterError 自動キャプチャ。',
+          'baseline_diff':
+              'POST /baseline/save?name= → GET /baseline/diff?name= で違う pixel を赤くハイライトした PNG。X-Diff-* ヘッダで定量比較。',
+          'assert in scenario':
+              'scenario の step として {assert: {text_present, screen, state, action_exists, ...}}',
+        },
+        'human_to_ai': {
+          'annotations':
+              'GET /annotations. **人間がダッシュボード上にスクショに描いた指示**を取得。新セッション開始時に必ずチェック。',
+        },
+        'app_control': {
+          'restart_app':
+              'POST /restart-app (アプリ側コールバック登録要) or MCP tool restart_app (adb 経由 hard restart)',
+          'hot_reload':
+              'GET /vm-service → MCP tool hot_reload。`flutter run` 起動時のみ動作。',
+        },
+        'realtime': {
+          'ws_logs':
+              'ws://127.0.0.1:8765/ws/logs. ログ realtime push (ポーリング不要)。',
+        },
+      },
+      'principles': [
+        'sleep/Future.delayed の代わりに wait_for を使う',
+        'adb shell screencap の代わりに /screenshot を使う (10倍速い)',
+        'adb shell input tap の代わりに /gesture を使う',
+        '操作と確認をバラさず scenario でまとめる (1往復で全部)',
+        'エラー出たら必ず /incidents を見る (もう凍結済み)',
+        '新セッション開始時に /annotations をチェック (人間の絵指示)',
+        'find_elements は intent パラメータを最優先',
+        'screenshot の前に wait_for {idle:true} を入れる',
+      ],
+      'session_checklist': [
+        'GET /health で疎通確認',
+        'GET /annotations で人間の指示確認 (あれば最優先)',
+        'GET /incidents で過去のクラッシュ確認',
+      ],
+      'mcp_server': {
+        'name': 'flutter-claude-dev',
+        'tools_count': 25,
+        'install':
+            "claude mcp add flutter-claude-dev -- python /path/to/mcp/server.py",
+      },
+      'dashboard': 'open http://127.0.0.1:8765/ in browser',
+      'docs': 'AGENTS.md in the package root',
+    };
   }
 
   /// scenario の `{assert: {...}}` step を評価する。

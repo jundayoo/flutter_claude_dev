@@ -4,3 +4,5 @@
 {"event":"task_completed","teammate":"107","task_id":"v0.5: エラー自動収集","subject":"FlutterError.onError / PlatformDispatcher.onError をフックして DevLogger に流す DevLogger.attachErrorHandlers","description":"","timestamp":"2026-05-19T09:07:40Z"}
 {"event":"task_completed","teammate":"108","task_id":"v0.5: WebSocket イベント push","subject":"/ws/logs で新ログを realtime stream、shelf_web_socket 利用","description":"","timestamp":"2026-05-19T09:08:33Z"}
 {"event":"task_completed","teammate":"117","task_id":"v0.7-F: セマンティック検索強化","subject":"/find に near パラメータ + intent パラメータ追加","description":"","timestamp":"2026-05-19T10:23:52Z"}
+{"event":"task_completed","teammate":"120","task_id":"v0.8-1: AGENTS.md + memory + tool description 強化","subject":"Phase 1: 読ませる系の対策。AGENTS.md 作成、~/.claude/memory に保存、MCP tool description 充実","description":"","timestamp":"2026-05-19T10:43:09Z"}
+{"event":"task_completed","teammate":"121","task_id":"v0.8-2: API デフォルト挙動でベストプラクティス強制","subject":"Phase 2: screenshot に idle 待ち内蔵、tap に snapshot diff、scenario に incident 同梱、find にサジェスト","description":"","timestamp":"2026-05-19T10:47:29Z"}
