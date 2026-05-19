@@ -2,6 +2,34 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.2.0 — proactive hint system (anti-forgetting reinforcement v2)
+
+「機能を全部把握できないかも」を構造的に解決する追加。
+v0.8 の「忘れさせない 3 層防御」が読まれる/受動型だったのに対し、
+こちらは **AI の使用パターンを観察して能動的にサジェストする**。
+
+### Added
+- `UsageTracker` — 全 API 呼び出しを軽量にリングバッファで記録 (500 件)
+- `GET /recommend_next` — 状況を見て「次にやるべき TOP 3」をルールベースで返す
+  - 未読 annotation (人間の指示) → highest priority
+  - 未確認 incident → highest priority
+  - screenshot 多すぎ + snapshot 0 → 「画面把握不足」を指摘
+  - tap バラ + scenario 0 → 「scenario でまとめろ」
+  - baseline 系 0 → 「視覚回帰未活用」
+- `GET /usage_stats` — top-used + never-used 機能リスト
+- MCP tools `recommend_next` / `usage_stats` を追加 (計 27 tools)
+
+### Usage
+```bash
+# 困った時、新セッション開始時に呼ぶ
+mcp call flutter-claude-dev/recommend_next
+→ TOP 3 が priority 付きで返る
+
+# セッション中盤の自己 audit
+mcp call flutter-claude-dev/usage_stats
+→ 「baseline 系まだ未使用」みたいなリマインダー
+```
+
 ## 1.1.0 — Kuma widget collection promoted
 
 kuma_note のローカル実装だった **Kuma* widget 群** を本体パッケージに昇格。

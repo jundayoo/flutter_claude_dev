@@ -162,6 +162,19 @@ mcp call hot_reload
 ## 困ったときの最終手段
 
 1. **`mcp call flutter-claude-dev/health`** — まず疎通確認
-2. **`/help` エンドポイント (GET)** — 全機能と使い分けが返る
-3. **Dashboard を開く** — `http://127.0.0.1:8765/` でブラウザ可視化
-4. **AGENTS.md を再読** — それがこのファイル
+2. **`mcp call flutter-claude-dev/recommend_next`** — **「次にやるべき TOP 3」を返す proactive アドバイザー** (v1.2 追加)
+3. **`mcp call flutter-claude-dev/usage_stats`** — 自分が使ってない機能をチェック (v1.2 追加)
+4. **`/help` エンドポイント (GET)** — 全機能と使い分けが返る
+5. **Dashboard を開く** — `http://127.0.0.1:8765/` でブラウザ可視化
+6. **AGENTS.md を再読** — それがこのファイル
+
+## セッション初動チェックリスト (推奨フロー)
+
+```
+mcp call flutter-claude-dev/health           ← 疎通確認 (必須)
+mcp call flutter-claude-dev/get_annotations  ← 人間の絵指示確認 (必ず)
+mcp call flutter-claude-dev/get_incidents    ← 過去クラッシュ確認
+mcp call flutter-claude-dev/recommend_next   ← 状況把握 + 次推奨 (v1.2)
+```
+
+この 4 つを叩けば、状況を 99% 把握できる。

@@ -409,6 +409,30 @@ async def list_tools() -> list[Tool]:
             inputSchema={"type": "object", "properties": {}},
         ),
         Tool(
+            name="recommend_next",
+            description=(
+                "When stuck, lost, or starting a new conversation phase, call this. "
+                "Returns the top 3 actions you should take right now, based on:\n"
+                "  - Pending human annotations (highest priority)\n"
+                "  - Recent uncaught errors (incidents)\n"
+                "  - Recent tool usage patterns (e.g. tapping a lot but never "
+                "calling snapshot — suggests using snapshot)\n"
+                "  - Unused features\n"
+                "Call this whenever you're unsure what to do next."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="usage_stats",
+            description=(
+                "Show how each flutter_claude_dev feature has been used in this "
+                "session. Lists top-used endpoints and 'never used' features. "
+                "Useful for self-audit: if you've been screenshotting a lot but "
+                "never using baseline_diff or annotations, this surfaces it."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
             name="input_text",
             description=(
                 "Type text into a TextField. Target one of:\n"
@@ -625,6 +649,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
 
             if name == "baseline_list":
                 r = await _http(client, "GET", "/baseline")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "recommend_next":
+                r = await _http(client, "GET", "/recommend_next")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "usage_stats":
+                r = await _http(client, "GET", "/usage_stats")
                 return [TextContent(type="text", text=r.text)]
 
             if name == "baseline_diff":

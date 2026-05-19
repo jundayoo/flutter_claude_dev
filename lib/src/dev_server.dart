@@ -24,6 +24,7 @@ import 'incident_tracker.dart';
 import 'screenshotter.dart';
 import 'state_observer.dart';
 import 'text_input_helper.dart';
+import 'usage_tracker.dart';
 
 /// AI が外部から UI を完全に把握・操作するための HTTP サーバ。
 ///
@@ -43,7 +44,7 @@ class DevServer {
   String appVersion = '0.0.0';
 
   /// パッケージ自身のバージョン (CHANGELOG と同期させる)
-  static const String packageVersion = '1.1.0';
+  static const String packageVersion = '1.2.0';
 
   /// `POST /restart-app` から呼ばれるアプリ側コールバック。
   ///
@@ -123,6 +124,22 @@ class DevServer {
         dashboardHtml,
         headers: {'Content-Type': 'text/html; charset=utf-8'},
       );
+    });
+
+    // ---- /recommend_next: AI が次にやるべき行動 TOP 3 (v1.2) ----
+    //
+    // 直近の使用履歴 + 未読 annotation/incident + 現在画面 を見て
+    // 「次やるべき」をルールベースで返す。AI が迷子になった時の最終手段。
+    router.get('/recommend_next', (shelf.Request req) {
+      final rec = _recommendNext();
+      return _json(rec);
+    });
+
+    // ---- /usage_stats: tool 使用統計 (v1.2) ----
+    //
+    // セッション中の API 呼び出し集計 + 「使われてない機能」のリマインダー。
+    router.get('/usage_stats', (shelf.Request req) {
+      return _json(_usageStats());
     });
 
     // ---- /help: 自己説明 (v0.8) ----
@@ -986,6 +1003,162 @@ class DevServer {
     return router;
   }
 
+  /// `/recommend_next` のロジック。状況を見てルールベースで提案。
+  Map<String, dynamic> _recommendNext() {
+    final suggestions = <Map<String, dynamic>>[];
+    final tracker = UsageTracker.instance;
+
+    // 1. annotation (人間が描いた指示) 未読
+    final annCount = AnnotationStore.instance.all.length;
+    if (annCount > 0) {
+      // 直近 annotation 取得していない場合は最優先
+      if (!tracker.calledRecently('/annotations', withinSec: 600)) {
+        suggestions.add({
+          'priority': 'high',
+          'reason': '🖊 人間が画面上に描いた指示が $annCount 件保留中',
+          'action': 'GET /annotations',
+          'mcp': 'mcp call flutter-claude-dev/get_annotations',
+        });
+      }
+    }
+
+    // 2. incident (エラー) 未確認
+    final incCount = IncidentTracker.instance.all.length;
+    if (incCount > 0) {
+      if (!tracker.calledRecently('/incidents', withinSec: 300)) {
+        suggestions.add({
+          'priority': 'high',
+          'reason': '⚠ Incident が $incCount 件 (FlutterError 自動凍結済)',
+          'action': 'GET /incidents',
+          'mcp': 'mcp call flutter-claude-dev/get_incidents',
+        });
+      }
+    }
+
+    // 3. 直近 screenshot 大量 + snapshot/find 少ない → 「画像だけ見てる」アンチ
+    final recentSshot = tracker.recent(20)
+        .where((e) => e.path == '/screenshot')
+        .length;
+    final recentSnap = tracker.recent(20)
+        .where((e) => e.path == '/snapshot')
+        .length;
+    if (recentSshot >= 5 && recentSnap == 0) {
+      suggestions.add({
+        'priority': 'medium',
+        'reason': 'screenshot $recentSshot 回呼んでるが snapshot 未使用。'
+            'AI は座標より「画面に何があるか」を知る方が確実',
+        'action': 'GET /snapshot',
+        'mcp': 'mcp call flutter-claude-dev/snapshot',
+      });
+    }
+
+    // 4. tap 連発 + scenario 0 → 「バラ操作」アンチ
+    final recentTap = tracker.recent(20)
+        .where((e) => e.path == '/action' && e.method == 'POST')
+        .length;
+    final recentScenario = tracker.recent(20)
+        .where((e) => e.path == '/scenario' || e.path == '/script')
+        .length;
+    if (recentTap >= 4 && recentScenario == 0) {
+      suggestions.add({
+        'priority': 'medium',
+        'reason': 'tap を $recentTap 回バラで呼んでる。複数操作は scenario で'
+            'まとめると assert + wait_for + snapshot まで 1 リクエストで済む',
+        'action': 'POST /scenario',
+        'mcp': 'mcp call flutter-claude-dev/scenario',
+      });
+    }
+
+    // 5. baseline 系 0 回 → 視覚回帰未活用
+    if (tracker.countOf('/baseline/save') == 0 &&
+        tracker.countOf('/baseline/diff') == 0 &&
+        tracker.all.length > 20) {
+      suggestions.add({
+        'priority': 'low',
+        'reason': 'baseline 系まだ未使用。UI 変更前に save → 後で diff '
+            'で視覚回帰を pixel 単位検知できる',
+        'action': 'POST /baseline/save?name=...',
+        'mcp': 'mcp call flutter-claude-dev/baseline_save',
+      });
+    }
+
+    // 6. wait_for 未使用 + sleep 系痕跡 (まあ tracker からは見えないが念のため)
+    if (tracker.all.length > 10 && tracker.countOf('/wait_for') == 0) {
+      suggestions.add({
+        'priority': 'low',
+        'reason': 'wait_for 未使用。Future.delayed / sleep より精度高い',
+        'action': 'POST /wait_for',
+        'mcp': 'mcp call flutter-claude-dev/wait_for',
+      });
+    }
+
+    // 7. annotation 0 + 何も発見できない → ユーザーに聞け
+    if (suggestions.isEmpty) {
+      suggestions.add({
+        'priority': 'info',
+        'reason': '特に緊急の推奨なし。状態は健全',
+        'action': 'continue current work or ask the user for next step',
+      });
+    }
+
+    return {
+      'top3': suggestions.take(3).toList(),
+      'allSuggestions': suggestions,
+      'session': {
+        'totalApiCalls': tracker.all.length,
+        'pendingAnnotations': annCount,
+        'incidents': incCount,
+      },
+    };
+  }
+
+  /// `/usage_stats` の中身。ツール使用回数 + 未使用機能リマインダー。
+  Map<String, dynamic> _usageStats() {
+    final agg = UsageTracker.instance.aggregate();
+    final sorted = agg.entries.toList()
+      ..sort((a, b) => b.value.count.compareTo(a.value.count));
+
+    // 主要 endpoint で使われてないもの
+    const featureEndpoints = {
+      '/screenshot': '画像取得',
+      '/snapshot': '画面要素一覧',
+      '/state': 'Provider 値',
+      '/actions': '登録 KumaInteractive 一覧',
+      '/action': 'ID 経由タップ',
+      '/gesture': '座標タップ',
+      '/input': 'TextField 直書き',
+      '/wait_for': '賢い待ち',
+      '/scenario': 'バッチ実行',
+      '/find': '要素検索',
+      '/incidents': 'エラー凍結',
+      '/annotations': '人間の指示',
+      '/baseline/save': '基準保存',
+      '/baseline/diff': '視覚回帰',
+      '/tree': 'Widget 階層',
+      '/restart-app': 'アプリ再起動',
+    };
+    final neverUsed = <String>[];
+    for (final entry in featureEndpoints.entries) {
+      if (UsageTracker.instance.countOf(entry.key) == 0) {
+        neverUsed.add('${entry.key} (${entry.value})');
+      }
+    }
+
+    return {
+      'totalCalls': UsageTracker.instance.all.length,
+      'topUsed': sorted.take(8).map((e) => {
+            'path': e.key,
+            'count': e.value.count,
+            'lastUsed': e.value.last?.toIso8601String(),
+          }).toList(),
+      'neverUsedFeatures': neverUsed,
+      'tip': neverUsed.length > 5
+          ? '⚠ ${neverUsed.length}/${featureEndpoints.length} feature 未使用。'
+              '/help と AGENTS.md で機能カタログを確認推奨'
+          : null,
+    };
+  }
+
   /// `/help` の中身。「忘れさせない」ための自己説明。
   /// AGENTS.md と同じ情報を機械可読 JSON で返す。
   Map<String, dynamic> _helpJson() {
@@ -1382,6 +1555,13 @@ class DevServer {
         DevLogger.instance.debug(
           '${req.method} ${req.url} → ${resp.statusCode} (${sw.elapsedMilliseconds}ms)',
           tag: 'DevServer',
+        );
+        // v1.2: 使用履歴を残して /recommend_next で参照
+        UsageTracker.instance.record(
+          method: req.method,
+          path: '/${req.url.path}',
+          statusCode: resp.statusCode,
+          durationMs: sw.elapsedMilliseconds,
         );
         return resp;
       };

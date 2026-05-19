@@ -18,5 +18,10 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T10:11:28Z"
+  },
+  "v1.1: kuma_note の Kuma widgets を flutter_claude_dev に昇格": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T13:01:09Z"
   }
 }

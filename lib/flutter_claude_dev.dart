@@ -23,6 +23,7 @@ export 'src/incident_tracker.dart';
 export 'src/screenshotter.dart';
 export 'src/state_observer.dart';
 export 'src/text_input_helper.dart';
+export 'src/usage_tracker.dart';
 
 // v1.1: Kuma* widget collection (kuma_note から昇格)
 // `mcp call tap {id: "..."}` で意味的に操作可能な Widget 群。

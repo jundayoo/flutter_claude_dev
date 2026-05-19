@@ -2,3 +2,4 @@
 {"event":"task_completed","teammate":"103","task_id":"v0.4: Claude Code 設定 + 動作確認","subject":".mcp.json に登録して Claude Code から呼べることを確認","description":"","timestamp":"2026-05-19T06:36:54Z"}
 {"event":"task_completed","teammate":"110","task_id":"v0.5: MCP に hot_reload tool 追加","subject":"/vm-service で取った URL に WebSocket 接続して reloadSources 投げる tool","description":"","timestamp":"2026-05-19T09:47:41Z"}
 {"event":"task_completed","teammate":"115","task_id":"v0.7-D: restart-app API","subject":"POST /restart-app: Provider 全 invalidate + Navigator pop to root","description":"","timestamp":"2026-05-19T10:11:28Z"}
+{"event":"task_completed","teammate":"137","task_id":"v1.1: kuma_note の Kuma widgets を flutter_claude_dev に昇格","subject":"KumaAction/Slider/Cell/Input/Toggle/Picker を本家に移し、kuma_note は import 変更、yurukone でも使えるように","description":"","timestamp":"2026-05-19T13:01:09Z"}
