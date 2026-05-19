@@ -12,6 +12,7 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'action_registry.dart';
+import 'dashboard_html.dart';
 import 'dev_inspector.dart';
 import 'dev_logger.dart';
 import 'gesture_simulator.dart';
@@ -73,6 +74,15 @@ class DevServer {
 
   Router _buildRouter() {
     final router = Router();
+
+    // ---- Web ダッシュボード (v0.6) ----
+    // GET / でブラウザ向けの可視化 UI を返す
+    router.get('/', (shelf.Request req) {
+      return shelf.Response.ok(
+        dashboardHtml,
+        headers: {'Content-Type': 'text/html; charset=utf-8'},
+      );
+    });
 
     // ---- 基本確認 ----
     router.get('/health', (shelf.Request req) {
