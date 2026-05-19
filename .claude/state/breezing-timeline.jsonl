@@ -1,0 +1,2 @@
+{"event":"task_completed","teammate":"95","task_id":"flutter_claude_dev パッケージ作成","subject":"~/アプリ開発/flutter_claude_dev/ にローカルパッケージ作成、pubspec.yaml + lib 構造","description":"","timestamp":"2026-05-19T06:13:01Z"}
+{"event":"task_completed","teammate":"96","task_id":"くまノートの lib/dev/ をパッケージへ移植","subject":"dev_server, kuma_interactive, action_registry, dev_logger, dev_inspector をパッケージに移し、import 修正","description":"","timestamp":"2026-05-19T06:13:02Z"}

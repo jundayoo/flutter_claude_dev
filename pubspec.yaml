@@ -1,0 +1,19 @@
+name: flutter_claude_dev
+description: "Claude (AI) と Flutter アプリを一緒に開発するための神経系。DevServer + ActionRegistry + DevLogger を提供する。"
+version: 0.1.0
+homepage:
+
+environment:
+  sdk: ^3.11.1
+  flutter: ">=1.17.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shelf: ^1.4.2
+  shelf_router: ^1.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
