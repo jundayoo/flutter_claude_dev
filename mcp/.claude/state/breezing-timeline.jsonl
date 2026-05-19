@@ -1,0 +1,2 @@
+{"event":"task_completed","teammate":"102","task_id":"v0.4: MCP サーバ実装 (Python)","subject":"flutter_claude_dev/mcp/server.py に MCP サーバを実装。screenshot/snapshot/state/tap/longPress/logs/scenario ","description":"","timestamp":"2026-05-19T06:34:41Z"}
+{"event":"task_completed","teammate":"103","task_id":"v0.4: Claude Code 設定 + 動作確認","subject":".mcp.json に登録して Claude Code から呼べることを確認","description":"","timestamp":"2026-05-19T06:36:54Z"}
