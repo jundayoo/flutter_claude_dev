@@ -10,6 +10,8 @@ import 'package:shelf_router/shelf_router.dart';
 import 'action_registry.dart';
 import 'dev_inspector.dart';
 import 'dev_logger.dart';
+import 'screenshotter.dart';
+import 'state_observer.dart';
 
 /// AI が外部から UI を完全に把握・操作するための HTTP サーバ。
 ///
@@ -198,6 +200,64 @@ class DevServer {
         }
       }
       return _json({'ok': true, 'steps': results});
+    });
+
+    // ---- Riverpod 状態 dump (v0.2) ----
+    // GET /state → 全 Provider の現在値を JSON で返す
+    router.get('/state', (shelf.Request req) {
+      final latest = KumaStateObserver.instance.latest;
+      return _json({
+        'count': latest.length,
+        'providers': latest,
+      });
+    });
+
+    // ---- UI スナップショット API (v0.2) ----
+    // GET /snapshot → 画面上の意味ある要素を 1 レスポンスで（AI 観測向け軽量サマリ）
+    router.get('/snapshot', (shelf.Request req) async {
+      try {
+        return _json(DevInspector.instance.flatSnapshot());
+      } catch (e, st) {
+        DevLogger.instance.error('snapshot failed: $e',
+            error: e, stackTrace: st, tag: 'DevServer');
+        return _error(500, e.toString());
+      }
+    });
+
+    // ---- スクショ API (v0.2) ----
+    // GET /screenshot?ratio=1.0 → 現在画面の PNG を返す
+    router.get('/screenshot', (shelf.Request req) async {
+      if (!Screenshotter.instance.isReady) {
+        return _error(
+          503,
+          'Screenshotter not initialized. '
+          'Wrap your root widget with `KumaRoot(child: ...)` '
+          'or assign `Screenshotter.instance.rootKey = yourGlobalKey`.',
+        );
+      }
+      final ratio = double.tryParse(
+            req.url.queryParameters['ratio'] ?? '1.0',
+          ) ??
+          1.0;
+      try {
+        final png = await Screenshotter.instance.capturePng(
+          pixelRatio: ratio.clamp(0.25, 3.0),
+        );
+        if (png == null) {
+          return _error(500, 'capturePng returned null');
+        }
+        return shelf.Response.ok(
+          png,
+          headers: {
+            'Content-Type': 'image/png',
+            'Content-Length': png.length.toString(),
+          },
+        );
+      } catch (e, st) {
+        DevLogger.instance.error('screenshot failed: $e',
+            error: e, stackTrace: st, tag: 'DevServer');
+        return _error(500, e.toString());
+      }
     });
 
     // ---- 404 ----

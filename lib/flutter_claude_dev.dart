@@ -15,3 +15,5 @@ export 'src/dev_inspector.dart';
 export 'src/dev_logger.dart';
 export 'src/dev_server.dart';
 export 'src/kuma_interactive.dart';
+export 'src/screenshotter.dart';
+export 'src/state_observer.dart';

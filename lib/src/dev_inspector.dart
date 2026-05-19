@@ -104,6 +104,92 @@ class DevInspector {
     return result;
   }
 
+  /// AI 観測用の軽量フラットスナップショット。
+  /// 画面上の「意味のある要素」(テキスト、アイコン、画像、KumaInteractive)
+  /// だけを抽出し、座標つきのリストで返す。
+  /// `/tree` のような階層は持たず、AI が「画面に何があるか」を
+  /// 1リクエストで把握できる。
+  Map<String, dynamic> flatSnapshot() {
+    final root = WidgetsBinding.instance.rootElement;
+    if (root == null) return {'error': 'No root element'};
+
+    final view = WidgetsBinding.instance.platformDispatcher.views.first;
+    final logicalSize = view.physicalSize / view.devicePixelRatio;
+
+    final elements = <Map<String, dynamic>>[];
+    void visit(Element e) {
+      final w = e.widget;
+      Map<String, dynamic>? entry;
+
+      // Text は内部で RichText を含むので、Text を拾ったら子の visit はスキップ
+      // (Icon も内部で RichText を使うので同様にスキップ)
+      bool skipChildren = false;
+
+      if (w is Text && (w.data?.isNotEmpty ?? false)) {
+        entry = {'type': 'Text', 'text': w.data};
+        if (w.style?.fontSize != null) entry['fontSize'] = w.style!.fontSize;
+        if (w.style?.color != null) {
+          entry['color'] = _colorToHex(w.style!.color!);
+        }
+        skipChildren = true;
+      } else if (w is RichText) {
+        final t = w.text.toPlainText();
+        if (t.isNotEmpty) entry = {'type': 'RichText', 'text': t};
+      } else if (w is Icon) {
+        entry = {
+          'type': 'Icon',
+          if (w.icon != null) 'codePoint': w.icon!.codePoint,
+        };
+        skipChildren = true;
+      } else if (w is Image) {
+        entry = {'type': 'Image'};
+        final image = w.image;
+        if (image is AssetImage) entry['asset'] = image.assetName;
+        if (image is NetworkImage) entry['url'] = image.url;
+      }
+
+      if (entry != null) {
+        final ro = e.renderObject;
+        if (ro is RenderBox && ro.hasSize) {
+          final pos = ro.localToGlobal(Offset.zero);
+          entry['bounds'] = [
+            pos.dx.roundToDouble(),
+            pos.dy.roundToDouble(),
+            ro.size.width.roundToDouble(),
+            ro.size.height.roundToDouble(),
+          ];
+          // 画面外（オフスクリーン）はスキップ
+          if (pos.dx + ro.size.width < 0 ||
+              pos.dy + ro.size.height < 0 ||
+              pos.dx > logicalSize.width ||
+              pos.dy > logicalSize.height) {
+            e.visitChildren(visit);
+            return;
+          }
+        }
+        elements.add(entry);
+      }
+      if (!skipChildren) {
+        e.visitChildren(visit);
+      }
+    }
+
+    root.visitChildren(visit);
+
+    return {
+      'screen': ActionRegistry.instance.currentScreen,
+      'route': ActionRegistry.instance.currentRoute,
+      'screenSize': {
+        'w': logicalSize.width.roundToDouble(),
+        'h': logicalSize.height.roundToDouble(),
+        'pixelRatio': view.devicePixelRatio,
+      },
+      'elementCount': elements.length,
+      'elements': elements,
+      'registeredActions': ActionRegistry.instance.describeAll(),
+    };
+  }
+
   /// テキストやWidget typeで要素を検索。`text`や`type`、`keyContains`で指定。
   List<Map<String, dynamic>> find({
     String? text,
