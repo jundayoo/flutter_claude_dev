@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -10,6 +11,7 @@ import 'package:shelf_router/shelf_router.dart';
 import 'action_registry.dart';
 import 'dev_inspector.dart';
 import 'dev_logger.dart';
+import 'gesture_simulator.dart';
 import 'screenshotter.dart';
 import 'state_observer.dart';
 
@@ -170,7 +172,13 @@ class DevServer {
     });
 
     // ---- バッチ操作 ----
-    router.post('/script', (shelf.Request req) async {
+    // POST /scenario (旧 /script、互換のため両方残す)
+    // step バリエーション:
+    //   {id: 'foo', params?: {...}}         登録 action 実行
+    //   {wait: ms}                          指定 ms 待機
+    //   {gesture: {type:'tap', x, y, ...}}  ジェスチャ実行
+    //   {snapshot: true} / {screenshot: true} / {state: true} / {logs: true}
+    Future<shelf.Response> runScenario(shelf.Request req) async {
       final body = await req.readAsString();
       Map<String, dynamic> spec;
       try {
@@ -184,7 +192,7 @@ class DevServer {
         final step = (raw as Map).cast<String, dynamic>();
         try {
           if (step.containsKey('wait')) {
-            final ms = step['wait'] as int;
+            final ms = (step['wait'] as num).toInt();
             await Future.delayed(Duration(milliseconds: ms));
             results.add({'step': step, 'ok': true, 'waited': ms});
           } else if (step.containsKey('id')) {
@@ -192,6 +200,66 @@ class DevServer {
             final p = (step['params'] as Map?)?.cast<String, dynamic>() ?? {};
             final r = await ActionRegistry.instance.invoke(id, p);
             results.add({'step': step, 'ok': true, 'result': r});
+          } else if (step.containsKey('gesture')) {
+            final g = (step['gesture'] as Map).cast<String, dynamic>();
+            final type = (g['type'] as String?) ?? 'tap';
+            double? n(dynamic v) => v == null ? null : (v as num).toDouble();
+            switch (type) {
+              case 'tap':
+                await GestureSimulator.instance
+                    .tap(Offset(n(g['x'])!, n(g['y'])!));
+                break;
+              case 'double_tap':
+                await GestureSimulator.instance
+                    .doubleTap(Offset(n(g['x'])!, n(g['y'])!));
+                break;
+              case 'long_press':
+                await GestureSimulator.instance.longPress(
+                  Offset(n(g['x'])!, n(g['y'])!),
+                  hold: Duration(
+                      milliseconds:
+                          (g['holdMs'] as num?)?.toInt() ?? 600),
+                );
+                break;
+              case 'swipe':
+              case 'drag':
+                await GestureSimulator.instance.swipe(
+                  from: Offset(n(g['fromX'])!, n(g['fromY'])!),
+                  to: Offset(n(g['toX'])!, n(g['toY'])!),
+                  duration: Duration(
+                      milliseconds:
+                          (g['durationMs'] as num?)?.toInt() ?? 300),
+                  steps: (g['steps'] as num?)?.toInt() ?? 20,
+                );
+                break;
+              default:
+                throw StateError('unknown gesture type: $type');
+            }
+            results.add({'step': step, 'ok': true});
+          } else if (step['snapshot'] == true) {
+            results.add({
+              'step': step,
+              'ok': true,
+              'snapshot': DevInspector.instance.flatSnapshot(),
+            });
+          } else if (step['state'] == true) {
+            results.add({
+              'step': step,
+              'ok': true,
+              'state': {
+                'providers': KumaStateObserver.instance.latest,
+              },
+            });
+          } else if (step['logs'] == true) {
+            final n = (step['n'] as num?)?.toInt() ?? 20;
+            results.add({
+              'step': step,
+              'ok': true,
+              'logs': DevLogger.instance
+                  .getLast(n)
+                  .map((e) => e.toJson())
+                  .toList(),
+            });
           } else {
             results.add({'step': step, 'ok': false, 'error': 'unknown step'});
           }
@@ -199,7 +267,82 @@ class DevServer {
           results.add({'step': step, 'ok': false, 'error': e.toString()});
         }
       }
-      return _json({'ok': true, 'steps': results});
+      return _json({'ok': true, 'count': results.length, 'steps': results});
+    }
+
+    router.post('/scenario', runScenario);
+    router.post('/script', runScenario); // 後方互換
+
+    // ---- ジェスチャ API (v0.3) ----
+    // POST /gesture { type: tap|double_tap|long_press|swipe,
+    //   x, y           (tap系)
+    //   fromX,fromY,toX,toY,durationMs,steps (swipe)
+    //   holdMs         (long_press) }
+    router.post('/gesture', (shelf.Request req) async {
+      final body = await req.readAsString();
+      Map<String, dynamic> p;
+      try {
+        p = (jsonDecode(body) as Map).cast<String, dynamic>();
+      } catch (e) {
+        return _error(400, 'Invalid JSON: $e');
+      }
+      final type = (p['type'] as String?) ?? 'tap';
+      double? toNum(dynamic v) => v == null ? null : (v as num).toDouble();
+      try {
+        switch (type) {
+          case 'tap':
+            final x = toNum(p['x']);
+            final y = toNum(p['y']);
+            if (x == null || y == null) return _error(400, 'tap requires x,y');
+            await GestureSimulator.instance.tap(Offset(x, y));
+            break;
+          case 'double_tap':
+            final x = toNum(p['x']);
+            final y = toNum(p['y']);
+            if (x == null || y == null) {
+              return _error(400, 'double_tap requires x,y');
+            }
+            await GestureSimulator.instance.doubleTap(Offset(x, y));
+            break;
+          case 'long_press':
+            final x = toNum(p['x']);
+            final y = toNum(p['y']);
+            final hold = (p['holdMs'] as num?)?.toInt() ?? 600;
+            if (x == null || y == null) {
+              return _error(400, 'long_press requires x,y');
+            }
+            await GestureSimulator.instance.longPress(
+              Offset(x, y),
+              hold: Duration(milliseconds: hold),
+            );
+            break;
+          case 'swipe':
+          case 'drag':
+            final fx = toNum(p['fromX']);
+            final fy = toNum(p['fromY']);
+            final tx = toNum(p['toX']);
+            final ty = toNum(p['toY']);
+            final dur = (p['durationMs'] as num?)?.toInt() ?? 300;
+            final steps = (p['steps'] as num?)?.toInt() ?? 20;
+            if (fx == null || fy == null || tx == null || ty == null) {
+              return _error(400, 'swipe requires fromX,fromY,toX,toY');
+            }
+            await GestureSimulator.instance.swipe(
+              from: Offset(fx, fy),
+              to: Offset(tx, ty),
+              duration: Duration(milliseconds: dur),
+              steps: steps,
+            );
+            break;
+          default:
+            return _error(400, 'unknown gesture type: $type');
+        }
+        return _json({'ok': true, 'type': type});
+      } catch (e, st) {
+        DevLogger.instance
+            .error('gesture failed: $e', error: e, stackTrace: st, tag: 'DevServer');
+        return _error(500, e.toString());
+      }
     });
 
     // ---- Riverpod 状態 dump (v0.2) ----
