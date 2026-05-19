@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:ui' show Offset;
 
@@ -7,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
+import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'action_registry.dart';
 import 'dev_inspector.dart';
@@ -402,6 +405,49 @@ class DevServer {
         return _error(500, e.toString());
       }
     });
+
+    // ---- ホットリロード補助: VM Service URL を露出 (v0.5) ----
+    // 外部 (Mac 側のスクリプト/MCP) がこの URL に WebSocket で繋いで
+    // reloadSources を投げると、コード変更を再ビルドなしで反映できる。
+    router.get('/vm-service', (shelf.Request req) async {
+      try {
+        final info = await developer.Service.getInfo();
+        final uri = info.serverUri;
+        if (uri == null) {
+          return _error(503, 'VM Service not available (release build?)');
+        }
+        // ws:// 形式に変換
+        final wsPath =
+            uri.path.endsWith('/') ? '${uri.path}ws' : '${uri.path}/ws';
+        final wsUri = uri.replace(scheme: 'ws', path: wsPath);
+        return _json({
+          'serverUri': uri.toString(),
+          'wsUri': wsUri.toString(),
+        });
+      } catch (e, st) {
+        DevLogger.instance.error('vm-service failed: $e',
+            error: e, stackTrace: st, tag: 'DevServer');
+        return _error(500, e.toString());
+      }
+    });
+
+    // ---- WebSocket: ログ realtime stream (v0.5) ----
+    // ws://127.0.0.1:8765/ws/logs に接続すると、新ログが JSON line で push される
+    router.get('/ws/logs', webSocketHandler((WebSocketChannel ch, _) {
+      DevLogger.instance.info('WS log subscriber connected', tag: 'DevServer');
+      final sub = DevLogger.instance.stream.listen((entry) {
+        try {
+          ch.sink.add(jsonEncode(entry.toJson()));
+        } catch (_) {}
+      });
+      ch.stream.listen((_) {}, onDone: () {
+        sub.cancel();
+        DevLogger.instance
+            .info('WS log subscriber disconnected', tag: 'DevServer');
+      }, onError: (_) {
+        sub.cancel();
+      });
+    }));
 
     // ---- 404 ----
     router.all('/<ignored|.*>', (shelf.Request req) {

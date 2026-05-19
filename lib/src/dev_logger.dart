@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:developer' as dev;
 
+import 'package:flutter/foundation.dart';
+
 /// アプリ内ログをキャプチャして、DevServer 経由で取得できるようにする。
 class DevLogger {
   DevLogger._();
@@ -72,6 +74,61 @@ class DevLogger {
       _logs.length <= n ? List.unmodifiable(_logs) : _logs.sublist(_logs.length - n);
 
   void clear() => _logs.clear();
+
+  bool _errorHandlersAttached = false;
+
+  /// FlutterError.onError と PlatformDispatcher.onError をフックして、
+  /// アプリ内で発生する全例外を DevLogger.error として捕捉する。
+  ///
+  /// main.dart で `runApp(...)` の前に 1 度だけ呼ぶ:
+  /// ```dart
+  /// void main() {
+  ///   WidgetsFlutterBinding.ensureInitialized();
+  ///   DevLogger.instance.attachErrorHandlers();
+  ///   runApp(KumaRoot(child: MyApp()));
+  /// }
+  /// ```
+  void attachErrorHandlers({bool presentToFlutterError = true}) {
+    if (_errorHandlersAttached) return;
+    _errorHandlersAttached = true;
+
+    // Flutter framework エラー
+    final prevFlutterOnError = FlutterError.onError;
+    FlutterError.onError = (FlutterErrorDetails details) {
+      error(
+        'FlutterError: ${details.exceptionAsString()}',
+        error: details.exception,
+        stackTrace: details.stack,
+        tag: 'FlutterError',
+      );
+      // デバッグ表示も維持
+      if (presentToFlutterError) {
+        if (prevFlutterOnError != null) {
+          prevFlutterOnError(details);
+        } else {
+          FlutterError.presentError(details);
+        }
+      }
+    };
+
+    // Dart の未捕捉エラー (PlatformDispatcher)
+    final prevPlatformOnError = PlatformDispatcher.instance.onError;
+    PlatformDispatcher.instance.onError = (Object e, StackTrace st) {
+      error(
+        'Uncaught: $e',
+        error: e,
+        stackTrace: st,
+        tag: 'UncaughtError',
+      );
+      if (prevPlatformOnError != null) {
+        return prevPlatformOnError(e, st);
+      }
+      return true;
+    };
+
+    info('🛡 attached FlutterError.onError + PlatformDispatcher.onError',
+        tag: 'DevLogger');
+  }
 }
 
 enum LogLevel { debug, info, warn, error }
