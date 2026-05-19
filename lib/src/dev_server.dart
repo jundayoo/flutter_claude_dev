@@ -44,7 +44,7 @@ class DevServer {
   String appVersion = '0.0.0';
 
   /// パッケージ自身のバージョン (CHANGELOG と同期させる)
-  static const String packageVersion = '1.4.0';
+  static const String packageVersion = '1.4.1';
 
   /// `POST /restart-app` から呼ばれるアプリ側コールバック。
   ///

@@ -2,6 +2,28 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.1 — KumaAction press feedback animation
+
+yurukone セッションで「KumaAction 化したらタップ時の縮みアニメ
+(ScaleOnTap 0.95倍) が消えた」報告。人間向けの触感フィードバックは
+KumaAction が標準で持つべき責務、と判断して v1.4.1 で内蔵化。
+
+### Added
+- `KumaAction.pressAnimation`: 押下中の縮みアニメ on/off (default `true`)
+- `KumaAction.pressedScale`: 押下中のスケール倍率 (default `0.96`)
+- `KumaAction.pressAnimationDuration`: 遷移時間 (default 100ms)
+
+### Behavior
+- `onTapDown` / `onTapUp` / `onTapCancel` / `onLongPressStart` /
+  `onLongPressEnd` をフックして `AnimatedScale` で滑らかに切替
+- 外側で自前のスケールアニメを持つ場合は `pressAnimation: false`
+- AI 経由 invoke ではアニメは走らない (どうせ見えないため)
+
+### Why default true
+ScaleOnTap 相当のフィードバックは「タップしたかどうか」のヒューマン
+インタラクションを支える基本中の基本。「KumaAction にしたら見た目が
+退化した」を防ぐためデフォを true に。
+
 ## 1.4.0 — Route-aware visibility + KumaNavigationBar
 
 「裏画面の id が叩けてしまう」「NavigationBar の見た目を維持しつつ id 化したい」
