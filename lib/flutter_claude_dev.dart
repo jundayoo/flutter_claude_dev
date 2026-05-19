@@ -34,3 +34,6 @@ export 'src/widgets/kuma_input.dart';
 export 'src/widgets/kuma_picker.dart';
 export 'src/widgets/kuma_slider.dart';
 export 'src/widgets/kuma_toggle.dart';
+
+// v1.4: NavigationBar の見た目維持で各タブを id 化する Widget。
+export 'src/widgets/kuma_navigation_bar.dart';

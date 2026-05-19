@@ -93,5 +93,15 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T13:02:21Z"
+  },
+  "v1.3: SessionStart hook auto-trigger": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T13:18:40Z"
+  },
+  "v1.4: KumaNavigationDestination widget 追加": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T13:26:21Z"
   }
 }

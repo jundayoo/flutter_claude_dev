@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "timestamp": "2026-05-19T13:10:14.212Z",
+  "sessionId": "",
+  "wipTasks": [],
+  "recentEdits": [
+    ".claude/logs/subagent-history.jsonl",
+    ".claude/sessions/.last_inbox_check",
+    ".claude/state/breezing-timeline.jsonl",
+    ".claude/state/task-quality-gate.json",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
+    "example/.claude/sessions/.last_inbox_check",
+    "example/.claude/state/breezing-timeline.jsonl",
+    "example/.claude/state/task-quality-gate.json",
+    "example/.gitignore",
+    "example/.metadata",
+    "example/README.md",
+    "example/analysis_options.yaml",
+    "example/android/.gitignore",
+    "example/android/app/build.gradle.kts",
+    "example/android/app/src/debug/AndroidManifest.xml",
+    "example/android/app/src/main/AndroidManifest.xml",
+    "example/android/app/src/main/kotlin/com/flutterclaudedev/example/MainActivity.kt"
+  ],
+  "metrics": null
+}

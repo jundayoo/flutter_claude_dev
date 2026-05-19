@@ -48,11 +48,17 @@ class _KumaInputState extends State<KumaInput> implements KumaInteractive {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    ActionRegistry.instance.register(this, route: ModalRoute.of(context));
+  }
+
+  @override
   void didUpdateWidget(KumaInput oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.id != widget.id) {
       ActionRegistry.instance.unregister(oldWidget.id);
-      ActionRegistry.instance.register(this);
+      ActionRegistry.instance.register(this, route: ModalRoute.of(context));
     }
     if (oldWidget.value != widget.value && _controller.text != widget.value) {
       _controller.text = widget.value;

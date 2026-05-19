@@ -44,7 +44,7 @@ class DevServer {
   String appVersion = '0.0.0';
 
   /// パッケージ自身のバージョン (CHANGELOG と同期させる)
-  static const String packageVersion = '1.3.0';
+  static const String packageVersion = '1.4.0';
 
   /// `POST /restart-app` から呼ばれるアプリ側コールバック。
   ///
@@ -164,12 +164,21 @@ class DevServer {
     });
 
     // ---- アクション ----
+    // v1.4: デフォルトは「現在の Route 配下のみ」を返す (裏画面残留対策)。
+    //       `?all=true` で全件返す debug 用エスケープハッチ。
     router.get('/actions', (shelf.Request req) {
+      final includeHidden = req.url.queryParameters['all'] == 'true';
+      final visibleOnly = !includeHidden;
       return _json({
         'screen': ActionRegistry.instance.currentScreen,
         'route': ActionRegistry.instance.currentRoute,
-        'count': ActionRegistry.instance.count,
-        'actions': ActionRegistry.instance.describeAll(),
+        'count': visibleOnly
+            ? ActionRegistry.instance.countVisible()
+            : ActionRegistry.instance.count,
+        'totalRegistered': ActionRegistry.instance.count,
+        'visibleOnly': visibleOnly,
+        'actions':
+            ActionRegistry.instance.describeAll(visibleOnly: visibleOnly),
       });
     });
 
@@ -200,10 +209,21 @@ class DevServer {
       final lastIncidentIdBefore =
           incidentsBefore.isEmpty ? -1 : incidentsBefore.last.id;
 
+      // v1.4: 裏画面 (Navigator.push で隠された旧画面) の id を叩いた時の警告。
+      //       実行自体はブロックせず (debug 用にあえて触る場合があるため) 注釈だけ返す。
+      final wasHidden = ActionRegistry.instance.get(id) != null &&
+          !ActionRegistry.instance.isVisible(id);
+
       try {
         final result =
             await ActionRegistry.instance.invoke(id, actionParams);
         final response = <String, dynamic>{'ok': true, 'result': result};
+        if (wasHidden) {
+          response['wasHiddenAtInvoke'] = true;
+          response['hint'] =
+              '⚠ "$id" は現在 active な Route 上に居ない (裏画面に残った widget の可能性)。'
+              'GET /actions で visible な id を確認、または `?all=true` で全件確認。';
+        }
 
         if (autoAfter) {
           try {
@@ -656,9 +676,12 @@ class DevServer {
 
     // ---- UI スナップショット API (v0.2) ----
     // GET /snapshot → 画面上の意味ある要素を 1 レスポンスで（AI 観測向け軽量サマリ）
+    // v1.4: `?all=true` で裏画面の KumaInteractive も含める (debug用)。
     router.get('/snapshot', (shelf.Request req) async {
+      final includeHidden = req.url.queryParameters['all'] == 'true';
       try {
-        return _json(DevInspector.instance.flatSnapshot());
+        return _json(DevInspector.instance
+            .flatSnapshot(includeHiddenActions: includeHidden));
       } catch (e, st) {
         DevLogger.instance.error('snapshot failed: $e',
             error: e, stackTrace: st, tag: 'DevServer');

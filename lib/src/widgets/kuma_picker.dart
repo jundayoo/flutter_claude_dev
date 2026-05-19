@@ -92,11 +92,17 @@ class _KumaPickerState extends State<KumaPicker> implements KumaInteractive {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    ActionRegistry.instance.register(this, route: ModalRoute.of(context));
+  }
+
+  @override
   void didUpdateWidget(KumaPicker oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.id != widget.id) {
       ActionRegistry.instance.unregister(oldWidget.id);
-      ActionRegistry.instance.register(this);
+      ActionRegistry.instance.register(this, route: ModalRoute.of(context));
     }
   }
 

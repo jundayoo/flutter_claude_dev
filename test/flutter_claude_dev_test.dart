@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_claude_dev/flutter_claude_dev.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -170,6 +171,66 @@ void main() {
         throwsA(isA<ActionNotFound>()),
       );
     });
+
+    // v1.4: Route-aware filtering
+    test('routeless registration is always visible', () {
+      final fake = _FakeInteractive('btn-x', 'X');
+      ActionRegistry.instance.register(fake);
+      expect(ActionRegistry.instance.isVisible('btn-x'), isTrue);
+      expect(
+        ActionRegistry.instance.all(visibleOnly: true).map((a) => a.id),
+        contains('btn-x'),
+      );
+    });
+
+    test('visibleOnly filters out non-current routes', () {
+      final current = _FakeInteractive('btn-current', 'C');
+      final hidden = _FakeInteractive('btn-hidden', 'H');
+      ActionRegistry.instance.register(
+        current,
+        route: _FakeRoute<void>(fakeCurrent: true),
+      );
+      ActionRegistry.instance.register(
+        hidden,
+        route: _FakeRoute<void>(fakeCurrent: false),
+      );
+      expect(ActionRegistry.instance.count, 2);
+      expect(ActionRegistry.instance.countVisible(), 1);
+      expect(ActionRegistry.instance.isVisible('btn-current'), isTrue);
+      expect(ActionRegistry.instance.isVisible('btn-hidden'), isFalse);
+
+      final visibleIds = ActionRegistry.instance
+          .all(visibleOnly: true)
+          .map((a) => a.id)
+          .toList();
+      expect(visibleIds, ['btn-current']);
+
+      // visibleOnly=false (default) returns all.
+      final allIds =
+          ActionRegistry.instance.all().map((a) => a.id).toSet();
+      expect(allIds, {'btn-current', 'btn-hidden'});
+    });
+
+    test('re-register same instance updates only route', () {
+      final fake = _FakeInteractive('btn-r', 'R');
+      ActionRegistry.instance.register(fake);
+      ActionRegistry.instance.register(
+        fake,
+        route: _FakeRoute<void>(fakeCurrent: false),
+      );
+      expect(ActionRegistry.instance.count, 1);
+      expect(ActionRegistry.instance.isVisible('btn-r'), isFalse);
+    });
+
+    test('invoke still works regardless of visibility', () async {
+      final hidden = _FakeInteractive('btn-h', 'H');
+      ActionRegistry.instance.register(
+        hidden,
+        route: _FakeRoute<void>(fakeCurrent: false),
+      );
+      final r = await ActionRegistry.instance.invoke('btn-h', {});
+      expect(r, 'invoked btn-h');
+    });
   });
 
   group('StateObserverRegistry', () {
@@ -205,4 +266,11 @@ class _FakeBridge implements StateObserverBridge {
   final Map<String, dynamic> _map;
   @override
   Map<String, dynamic> get latest => Map.unmodifiable(_map);
+}
+
+class _FakeRoute<T> extends Route<T> {
+  _FakeRoute({required this.fakeCurrent});
+  final bool fakeCurrent;
+  @override
+  bool get isCurrent => fakeCurrent;
 }

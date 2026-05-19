@@ -109,7 +109,9 @@ class DevInspector {
   /// だけを抽出し、座標つきのリストで返す。
   /// `/tree` のような階層は持たず、AI が「画面に何があるか」を
   /// 1リクエストで把握できる。
-  Map<String, dynamic> flatSnapshot() {
+  ///
+  /// v1.4: `registeredActions` は現在 active な Route 配下のみを返す (裏画面除外)。
+  Map<String, dynamic> flatSnapshot({bool includeHiddenActions = false}) {
     final root = WidgetsBinding.instance.rootElement;
     if (root == null) return {'error': 'No root element'};
 
@@ -186,7 +188,12 @@ class DevInspector {
       },
       'elementCount': elements.length,
       'elements': elements,
-      'registeredActions': ActionRegistry.instance.describeAll(),
+      'registeredActions': ActionRegistry.instance
+          .describeAll(visibleOnly: !includeHiddenActions),
+      'hiddenActionCount': includeHiddenActions
+          ? 0
+          : ActionRegistry.instance.count -
+              ActionRegistry.instance.countVisible(),
     };
   }
 

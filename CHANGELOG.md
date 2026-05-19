@@ -2,6 +2,45 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.0 — Route-aware visibility + KumaNavigationBar
+
+「裏画面の id が叩けてしまう」「NavigationBar の見た目を維持しつつ id 化したい」
+の 2 つを同時に解決。
+
+### Added
+- **Route-aware ActionRegistry**: 各 KumaInteractive を `Route` と紐付け。
+  - `register(KumaInteractive a, {Route<dynamic>? route})`
+  - `all({bool visibleOnly = false})`: 現在 active な Route 上の要素のみ返す
+  - `countVisible()`: 表示中の数
+  - `isVisible(String id)`: 個別判定
+  - 各 Kuma* widget の `didChangeDependencies` で `ModalRoute.of(context)` を取って自動更新
+- **`/snapshot`**: `registeredActions` をデフォで visible のみに絞る (`hiddenActionCount` で隠れ数を併記)。
+  - `?all=true` で全件 (debug 用)
+- **`/actions`**: 同上、`?all=true` で全件取得可能
+- **`/action` invoke**: 裏画面の id を叩いた時 `wasHiddenAtInvoke: true` と hint を返す (ブロックはしない)
+- **`KumaNavigationBar` + `KumaNavDestination`** (新規 widget):
+  - Material 3 の `NavigationBar` を見た目そのままラップ
+  - 各タブを `KumaInteractive` として登録 (`tap {id: 'tab-...'}` 経由で切替可能)
+  - 各タブの bounds は NavigationBar 全体幅を等分して算出
+  - 例:
+    ```dart
+    KumaNavigationBar(
+      selectedIndex: _index,
+      onDestinationSelected: (i) => setState(() => _index = i),
+      destinations: [
+        KumaNavDestination(id: 'tab-feed', label: 'フィード', icon: Icon(Icons.home)),
+        // ...
+      ],
+    )
+    ```
+
+### Fixed
+- Navigator.push 後、裏画面に残った `KumaAction` が `tap {id: ...}` で
+  当たってしまう問題 (yurukone で発覚した v1.3 までの既知バグ)
+
+### Tests
+- ActionRegistry の Route フィルタテスト 4 件を追加 (total 20)
+
 ## 1.3.0 — SessionStart auto-trigger (anti-forgetting reinforcement v3)
 
 「機能を呼ぶの自体を忘れる」を構造的に解決。v1.2 で `recommend_next` を

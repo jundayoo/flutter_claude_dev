@@ -158,6 +158,8 @@ mcp call hot_reload
 | 「動いたっぽいから OK」 | `assert` で機械判定する |
 | エラー黙殺 | `get_incidents` で確認 |
 | README を見ずに API 探検 | この AGENTS.md と `health` 叩け |
+| Navigator.push 後に裏画面の id を叩く | v1.4 で `wasHiddenAtInvoke: true` が返る。`/snapshot` の `registeredActions` を信じろ |
+| NavigationBar の各タブを自前 Row に置換 | `KumaNavigationBar` を使う (v1.4)、見た目維持で id 付く |
 
 ## 困ったときの最終手段
 
