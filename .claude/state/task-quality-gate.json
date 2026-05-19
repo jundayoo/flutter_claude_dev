@@ -78,5 +78,15 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T11:16:07Z"
+  },
+  "v1.0-A: テスト書く": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:24:10Z"
+  },
+  "v1.0-C: README / CHANGELOG / LICENSE": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T11:28:35Z"
   }
 }

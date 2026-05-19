@@ -14,3 +14,5 @@
 {"event":"task_completed","teammate":"127","task_id":"v0.9-6: CORS allow-list","subject":"* じゃなく localhost/127.0.0.1/null だけ許可","description":"","timestamp":"2026-05-19T11:15:00Z"}
 {"event":"task_completed","teammate":"128","task_id":"v0.9-7: AnnotationStore 入力検証","subject":"shape のホワイトリスト, bounds 長さ, note max size, path 長さ上限","description":"","timestamp":"2026-05-19T11:15:30Z"}
 {"event":"task_completed","teammate":"129","task_id":"v0.9-8: baseline_diff を isolate に逃がす","subject":"compute() で pixel-walk を別 isolate で実行、UI スレッドブロック回避","description":"","timestamp":"2026-05-19T11:16:07Z"}
+{"event":"task_completed","teammate":"131","task_id":"v1.0-A: テスト書く","subject":"test/ に基本 unit test: BaselineStore.diff, _intentSynonyms, Annotation round-trip, IncidentTracker 上限,","description":"","timestamp":"2026-05-19T11:24:10Z"}
+{"event":"task_completed","teammate":"133","task_id":"v1.0-C: README / CHANGELOG / LICENSE","subject":"README v0.9 対応、CHANGELOG.md 全バージョン、LICENSE 明示","description":"","timestamp":"2026-05-19T11:28:35Z"}

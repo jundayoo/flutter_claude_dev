@@ -8,7 +8,7 @@
 ///   4. Mac から `adb forward tcp:8765 tcp:8765`
 ///   5. curl http://127.0.0.1:8765/actions で UI 一覧、
 ///      curl -X POST .../action -d '{"id":"...","params":{...}}' で操作
-library flutter_claude_dev;
+library;
 
 export 'src/action_registry.dart';
 export 'src/flutter_claude_dev_init.dart';

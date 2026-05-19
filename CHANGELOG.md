@@ -1,3 +1,108 @@
-## 0.0.1
+# Changelog
 
-* TODO: Describe initial release.
+すべて Semantic Versioning ベース。
+
+## 1.0.0
+
+v0.9 から内容変更なし。テスト + example + ドキュメントを揃え、`pub.dev` 公開可能水準に到達したマイルストーンとして 1.0 リリース。
+
+- 16 unit tests 全パス
+- `example/` フル動作アプリ
+- README / CHANGELOG / LICENSE 整備
+- `analyze` clean
+
+## 0.9.0 — anti-review-finding
+
+v0.8 への code review で指摘された全項目を解消。
+
+### Breaking
+- `KumaStateObserver` が本体パッケージから消えた。Riverpod ユーザーは新規 sibling パッケージ **`flutter_claude_dev_riverpod`** を依存に追加。
+- `FlutterClaudeDev.init` の `attachStateObserver: bool` → `stateObserver: StateObserverBridge?`。
+
+### Added
+- **`FlutterClaudeDev.init(appName, appVersion, ...)`**: 散らばっていたセットアップを 1 行に統合。
+- `IncidentTracker.flush()`: scenario の `newIncidents` race を解消。
+- `action` レスポンスに `newIncidents` 追加 (scenario と一貫)。
+- `screenshot` に `addPostFrameCallback` 持ち越し。
+- `AnnotationStore.add` 入力検証 (shape allow-list / bounds / note size / path 長さ)。
+- `BaselineStore.diffAsync()`: pixel-walk を別 isolate で。
+- `StateObserverBridge` 抽象 (Riverpod 以外も実装可能)。
+- 公式 `example/` (最小デモアプリ)。
+- 公式 `test/` (16 unit tests)。
+
+### Fixed
+- `/health` `/help` のハードコード `'kuma_note'` 撤廃。
+- CORS `*` → localhost / 127.0.0.1 / null の allow-list。
+- `GestureSimulator` doc を「logical pixel」に修正。
+
+### Removed
+- `flutter_riverpod` を必須依存から削除。
+
+## 0.8.0 — anti-forgetting reinforcement
+
+AI が 25 tools を使い忘れない 3 層防御。
+
+### Added
+- `AGENTS.md` (Claude Code が auto-load)。
+- `GET /help` (機械可読 cheatsheet)。
+- MCP tool description に BEST PRACTICE 注記。
+- API 自体がベストプラクティスを強制:
+  - `screenshot` デフォで idle 待ち
+  - `action` レスポンスに `after` 自動同梱
+  - `scenario` 終了時に新規 Incident `newIncidents` 同梱
+  - `find_elements` レスポンスに `suggestedGesture`
+
+## 0.7.0 — smart-loop & visual-feedback
+
+7 新機能 + MCP 14 新 tools (計 25)。
+
+### Added
+- `POST /wait_for` (text/type/id/idle で賢く待つ)
+- `POST /input` (TextField 直接書き込み)
+- `POST /restart-app` + MCP `restart_app` (adb 経由 hard)
+- scenario `{assert: {...}}` step
+- `find` の `intent` + `near`
+- `POST /annotations` (人間→AI 視覚指示)
+- `POST /baseline/save` + `GET /baseline/diff`
+- `GET /incidents` (FlutterError 自動凍結)
+
+## 0.6.1 — MCP tools polish
+
+- `tree` tool 追加 / scenario の description 詳細化
+
+## 0.6.0 — web dashboard
+
+- `GET /` で単一ファイル HTML/JS のダッシュボード。
+
+## 0.5.1 — MCP hot_reload + gesture
+
+- MCP `hot_reload` (adb forward + VM Service reloadSources)
+- MCP `gesture`
+
+## 0.5.0 — automation
+
+- `DevLogger.attachErrorHandlers()` で全例外フック
+- `GET /vm-service` で Dart VM Service URI 露出
+- `WebSocket /ws/logs` 追加
+
+## 0.4.0 — MCP server
+
+- `mcp/server.py` (Python MCP server, 11 tools)
+- Claude Code に `claude mcp add` で登録可能
+
+## 0.3.0 — gesture & scenario
+
+- `POST /gesture`: tap / double_tap / long_press / swipe / drag
+- `POST /scenario`: 複数 step 順次実行
+
+## 0.2.0 — observation
+
+- `GET /screenshot` (adb 不要)
+- `GET /snapshot` (軽量 UI フラットリスト)
+- `GET /state` (Provider 値)
+- `KumaRoot` helper
+
+## 0.1.0 — initial
+
+- DevServer / ActionRegistry / KumaInteractive / DevLogger / DevInspector を切り出し
+- GitHub 初プッシュ

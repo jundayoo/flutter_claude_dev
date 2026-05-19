@@ -1,7 +1,8 @@
 name: flutter_claude_dev
-description: "Claude (AI) と Flutter アプリを一緒に開発するための神経系。DevServer + ActionRegistry + DevLogger を提供する。"
-version: 0.1.0
-homepage:
+description: "AI (Claude/Codex/Cursor) と一緒に Flutter アプリを開発するための神経系。HTTP + MCP で実機の観測・操作・エラー解析・視覚指示・視覚回帰までを担う。"
+version: 1.0.0
+homepage: https://github.com/jundayoo/flutter_claude_dev
+repository: https://github.com/jundayoo/flutter_claude_dev
 
 environment:
   sdk: ^3.11.1
