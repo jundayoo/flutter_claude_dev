@@ -5,6 +5,8 @@ import 'dart:io';
 import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart' show EditableText;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
@@ -12,12 +14,16 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'action_registry.dart';
+import 'annotation_store.dart';
+import 'baseline_store.dart';
 import 'dashboard_html.dart';
 import 'dev_inspector.dart';
 import 'dev_logger.dart';
 import 'gesture_simulator.dart';
+import 'incident_tracker.dart';
 import 'screenshotter.dart';
 import 'state_observer.dart';
+import 'text_input_helper.dart';
 
 /// AI が外部から UI を完全に把握・操作するための HTTP サーバ。
 ///
@@ -30,6 +36,33 @@ class DevServer {
   int boundPort = 0;
   static const int defaultPort = 8765;
   static const int maxPortRetry = 10;
+
+  /// `POST /restart-app` から呼ばれるアプリ側コールバック。
+  ///
+  /// **未登録なら /restart-app は 501 Not Implemented を返す**。
+  ///
+  /// 典型的な実装例 (UniqueKey 振り直しで MaterialApp 再構築):
+  /// ```dart
+  /// // main 直前
+  /// final keyNotifier = ValueNotifier<UniqueKey>(UniqueKey());
+  /// DevServer.instance.onRestartRequested = () async {
+  ///   keyNotifier.value = UniqueKey();
+  /// };
+  /// runApp(
+  ///   ValueListenableBuilder(
+  ///     valueListenable: keyNotifier,
+  ///     builder: (_, key, __) => KumaRoot(
+  ///       key: key,
+  ///       child: ProviderScope(observers: [KumaStateObserver.instance],
+  ///                            child: const MyApp()),
+  ///     ),
+  ///   ),
+  /// );
+  /// ```
+  ///
+  /// 完全な force-stop が欲しい場合は MCP の `restart_app` tool が
+  /// `adb shell am force-stop` 経由でやってくれる。
+  Future<void> Function()? onRestartRequested;
 
   Future<void> start() async {
     if (!kDebugMode) return;
@@ -150,10 +183,20 @@ class DevServer {
 
     router.get('/find', (shelf.Request req) {
       final q = req.url.queryParameters;
+      Offset? near;
+      if (q['x'] != null && q['y'] != null) {
+        final x = double.tryParse(q['x']!);
+        final y = double.tryParse(q['y']!);
+        if (x != null && y != null) near = Offset(x, y);
+      }
+      final limit = int.tryParse(q['limit'] ?? '') ?? 50;
       final hits = DevInspector.instance.find(
         text: q['text'],
         type: q['type'],
         keyContains: q['key'],
+        intent: q['intent'],
+        near: near,
+        limit: limit,
       );
       return _json({'count': hits.length, 'hits': hits});
     });
@@ -249,6 +292,22 @@ class DevServer {
                 throw StateError('unknown gesture type: $type');
             }
             results.add({'step': step, 'ok': true});
+          } else if (step.containsKey('wait_for')) {
+            final p = (step['wait_for'] as Map).cast<String, dynamic>();
+            final r = await _waitFor(p);
+            results.add({'step': step, ...r});
+          } else if (step.containsKey('assert')) {
+            final a = (step['assert'] as Map).cast<String, dynamic>();
+            final r = _runAssertion(a);
+            results.add({'step': step, ...r});
+            if (r['ok'] != true && spec['failFast'] == true) {
+              return _json({
+                'ok': false,
+                'count': results.length,
+                'failedAt': results.length - 1,
+                'steps': results,
+              });
+            }
           } else if (step['snapshot'] == true) {
             results.add({
               'step': step,
@@ -285,6 +344,130 @@ class DevServer {
 
     router.post('/scenario', runScenario);
     router.post('/script', runScenario); // 後方互換
+
+    // ---- アプリ論理 restart (v0.7) ----
+    //
+    // POST /restart-app
+    //   アプリ側で `DevServer.instance.onRestartRequested` を登録してあれば
+    //   それを呼ぶ。未登録なら 501。完全 force-stop は MCP の restart_app tool
+    //   (adb 経由) を使う。
+    router.post('/restart-app', (shelf.Request req) async {
+      final cb = onRestartRequested;
+      if (cb == null) {
+        return _error(
+          501,
+          'onRestartRequested is not registered. '
+          'In your app code: `DevServer.instance.onRestartRequested = () async {...};` '
+          'For a hard restart, use the MCP `restart_app` tool instead (adb-based).',
+        );
+      }
+      try {
+        await cb();
+        return _json({'ok': true, 'kind': 'logical-restart'});
+      } catch (e, st) {
+        DevLogger.instance.error('onRestartRequested failed: $e',
+            error: e, stackTrace: st, tag: 'DevServer');
+        return _error(500, e.toString());
+      }
+    });
+
+    // ---- テキスト入力 (v0.7) ----
+    //
+    // POST /input
+    //   body:
+    //     {text: "..."} は必須
+    //     ターゲット指定 (いずれか 1 つ必須):
+    //       focused: true      現在 focus 中の EditableText
+    //       x, y               その座標を含む最初の EditableText
+    //       index: N           画面上の N 番目 (0-indexed) の EditableText
+    //     append: true         末尾追加 (default: 全置換)
+    //
+    // 戻り値: {ok, how, newText, bounds?}
+    router.post('/input', (shelf.Request req) async {
+      final body = await req.readAsString();
+      Map<String, dynamic> p;
+      try {
+        p = (jsonDecode(body) as Map).cast<String, dynamic>();
+      } catch (e) {
+        return _error(400, 'Invalid JSON: $e');
+      }
+      final text = p['text'] as String?;
+      if (text == null) return _error(400, '"text" is required');
+      final append = p['append'] == true;
+
+      EditableText? target;
+      String how;
+      if (p['focused'] == true) {
+        target = TextInputHelper.focused();
+        how = 'focused';
+      } else if (p['x'] is num && p['y'] is num) {
+        final off = Offset(
+            (p['x'] as num).toDouble(), (p['y'] as num).toDouble());
+        final list = TextInputHelper.findAll(at: off);
+        target = list.isNotEmpty ? list.first : null;
+        how = 'at(${off.dx},${off.dy})';
+      } else if (p['index'] is num) {
+        final idx = (p['index'] as num).toInt();
+        final list = TextInputHelper.findAll();
+        target = idx >= 0 && idx < list.length ? list[idx] : null;
+        how = 'index($idx)/${TextInputHelper.findAll().length}';
+      } else {
+        return _error(
+          400,
+          'specify exactly one of: focused:true, x+y, index:N',
+        );
+      }
+
+      if (target == null) {
+        return _error(404, 'no EditableText found ($how)');
+      }
+
+      try {
+        TextInputHelper.setText(target, text, append: append);
+      } catch (e, st) {
+        DevLogger.instance.error('setText failed: $e',
+            error: e, stackTrace: st, tag: 'DevServer');
+        return _error(500, e.toString());
+      }
+      final rect = TextInputHelper.boundsOf(target);
+      return _json({
+        'ok': true,
+        'how': how,
+        'newText': target.controller.text,
+        if (rect != null)
+          'bounds': [rect.left, rect.top, rect.width, rect.height],
+      });
+    });
+
+    // ---- 賢い待ち (v0.7) ----
+    //
+    // POST /wait_for
+    //   body:
+    //     {text: "完了"}              snapshot 内に text を含む要素が出るまで
+    //     {text: "完了", exact: true}  完全一致
+    //     {type: "Text"}              指定 Widget type が出るまで
+    //     {id: "new-song-card"}       登録 action ID が出現するまで
+    //     {idle: true}                3 フレーム連続で transient コールバック空になるまで
+    //     {timeout: 5000}             ms (default 5000)
+    //     {interval: 100}             ポーリング間隔 ms (default 100)
+    //
+    // 戻り値:
+    //   { ok: true, found: true,  matched: {...}, elapsed: <ms> }
+    //   { ok: true, idle:  true,                  elapsed: <ms> }
+    //   { ok: false, timeout: true, elapsed: <ms>, criteria: {...} }
+    router.post('/wait_for', (shelf.Request req) async {
+      final body = await req.readAsString();
+      Map<String, dynamic> p;
+      try {
+        p = body.isEmpty
+            ? <String, dynamic>{}
+            : (jsonDecode(body) as Map).cast<String, dynamic>();
+      } catch (e) {
+        return _error(400, 'Invalid JSON: $e');
+      }
+      final result = await _waitFor(p);
+      return _json(result);
+    });
 
     // ---- ジェスチャ API (v0.3) ----
     // POST /gesture { type: tap|double_tap|long_press|swipe,
@@ -416,6 +599,218 @@ class DevServer {
       }
     });
 
+    // ---- デバッグ用: 任意のエラーを発火 (Incident の動作確認) ----
+    router.post('/debug/raise', (shelf.Request req) async {
+      final body = await req.readAsString();
+      String message = 'manual test error';
+      try {
+        final j = jsonDecode(body) as Map;
+        message = (j['message'] as String?) ?? message;
+      } catch (_) {}
+      // FlutterError ルートに流す
+      FlutterError.reportError(FlutterErrorDetails(
+        exception: Exception(message),
+        library: 'flutter_claude_dev',
+        context: ErrorDescription('POST /debug/raise'),
+      ));
+      return _json({'ok': true, 'raised': message});
+    });
+
+    // ---- Baseline (ビジュアル回帰テスト) (v0.7) ----
+    //
+    // POST  /baseline/save?name=foo&ratio=1.0    現在画面を baseline として保存
+    // GET   /baseline                            登録済み一覧
+    // GET   /baseline/get?name=foo               保存した PNG を返す
+    // GET   /baseline/diff?name=foo[&threshold=30]
+    //                                            現在画面との diff PNG (違う pixel 赤)
+    //                                            ヘッダ X-Diff-* に統計を入れる
+    // DELETE /baseline?name=foo                  1 件削除
+    // POST  /baseline/clear                      全削除
+    router.post('/baseline/save', (shelf.Request req) async {
+      final name = req.url.queryParameters['name'];
+      if (name == null || name.isEmpty) {
+        return _error(400, 'query param "name" is required');
+      }
+      if (!Screenshotter.instance.isReady) {
+        return _error(503,
+            'Screenshotter not initialized. Wrap root with KumaRoot.');
+      }
+      final ratio = double.tryParse(
+              req.url.queryParameters['ratio'] ?? '1.0') ??
+          1.0;
+      final png = await Screenshotter.instance
+          .capturePng(pixelRatio: ratio.clamp(0.25, 3.0));
+      if (png == null) {
+        return _error(500, 'capturePng returned null');
+      }
+      BaselineStore.instance.save(name, png);
+      return _json({
+        'ok': true,
+        'name': name,
+        'bytes': png.length,
+      });
+    });
+
+    router.get('/baseline', (shelf.Request req) {
+      final list = BaselineStore.instance.listing();
+      return _json({'count': list.length, 'baselines': list});
+    });
+
+    router.get('/baseline/get', (shelf.Request req) {
+      final name = req.url.queryParameters['name'];
+      if (name == null) return _error(400, '"name" required');
+      final png = BaselineStore.instance.get(name);
+      if (png == null) return _error(404, 'no baseline named "$name"');
+      return shelf.Response.ok(png, headers: {
+        'Content-Type': 'image/png',
+        'Content-Length': png.length.toString(),
+      });
+    });
+
+    router.get('/baseline/diff', (shelf.Request req) async {
+      final name = req.url.queryParameters['name'];
+      if (name == null) return _error(400, '"name" required');
+      if (!Screenshotter.instance.isReady) {
+        return _error(503, 'Screenshotter not initialized');
+      }
+      final ratio = double.tryParse(
+              req.url.queryParameters['ratio'] ?? '1.0') ??
+          1.0;
+      final threshold = int.tryParse(
+              req.url.queryParameters['threshold'] ?? '30') ??
+          30;
+      final current = await Screenshotter.instance
+          .capturePng(pixelRatio: ratio.clamp(0.25, 3.0));
+      if (current == null) return _error(500, 'capture failed');
+      final res = BaselineStore.instance.diff(
+        name,
+        current,
+        threshold: threshold,
+      );
+      if (res == null) return _error(404, 'no baseline named "$name"');
+      final png = res['png'] as List<int>;
+      return shelf.Response.ok(png, headers: {
+        'Content-Type': 'image/png',
+        'Content-Length': png.length.toString(),
+        'X-Diff-Pixels': '${res['diffPixels']}',
+        'X-Diff-Total': '${res['totalPixels']}',
+        'X-Diff-Ratio': '${res['diffRatio']}',
+        'X-Diff-SizeChanged': '${res['sizeChanged']}',
+      });
+    });
+
+    router.delete('/baseline', (shelf.Request req) {
+      final name = req.url.queryParameters['name'];
+      if (name == null) return _error(400, '"name" required');
+      final ok = BaselineStore.instance.remove(name);
+      return ok ? _json({'ok': true}) : _error(404, 'not found');
+    });
+
+    router.post('/baseline/clear', (shelf.Request req) {
+      BaselineStore.instance.clear();
+      return _json({'ok': true});
+    });
+
+    // ---- Annotation: 人間が画面に描いた指示 (v0.7) ----
+    //
+    // Web ダッシュボードのスクショ上にマウスで描いた矩形/矢印/自由線 +
+    // テキスト注釈を保存する。AI が `mcp call get_annotations` で取得して、
+    // UI 修正計画に反映する流れ。
+    //
+    // POST   /annotations             { shape, bounds:[x,y,w,h], path?, note?, color?, screen?, route? }
+    // GET    /annotations             一覧
+    // GET    /annotations/{id}        1 件
+    // DELETE /annotations/{id}        1 件削除
+    // POST   /annotations/clear       全消去
+    router.post('/annotations', (shelf.Request req) async {
+      final body = await req.readAsString();
+      Map<String, dynamic> j;
+      try {
+        j = (jsonDecode(body) as Map).cast<String, dynamic>();
+      } catch (e) {
+        return _error(400, 'Invalid JSON: $e');
+      }
+      final a = AnnotationStore.instance.add(j);
+      DevLogger.instance.info(
+        '🖊 annotation #${a.id} ${a.shape} '
+        'bounds=${a.bounds.map((v) => v.toStringAsFixed(0)).toList()} '
+        'note=${a.note != null ? "\"${a.note}\"" : "—"}',
+        tag: 'Annotation',
+      );
+      return _json({'ok': true, 'annotation': a.toJson()});
+    });
+
+    router.get('/annotations', (shelf.Request req) {
+      final items = AnnotationStore.instance.all;
+      return _json({
+        'count': items.length,
+        'annotations': items.map((a) => a.toJson()).toList(),
+      });
+    });
+
+    router.get('/annotations/<id|[0-9]+>',
+        (shelf.Request req, String id) {
+      final a = AnnotationStore.instance.byId(int.parse(id));
+      if (a == null) return _error(404, 'annotation $id not found');
+      return _json(a.toJson());
+    });
+
+    router.delete('/annotations/<id|[0-9]+>',
+        (shelf.Request req, String id) {
+      final ok = AnnotationStore.instance.remove(int.parse(id));
+      if (!ok) return _error(404, 'annotation $id not found');
+      return _json({'ok': true});
+    });
+
+    router.post('/annotations/clear', (shelf.Request req) {
+      AnnotationStore.instance.clear();
+      return _json({'ok': true});
+    });
+
+    // ---- Incident (エラー現場保存) (v0.7) ----
+    //
+    // GET /incidents               一覧 (軽量、スクショ抜き)
+    // GET /incidents/{id}          詳細 (snapshot + state + ログ全部)
+    // GET /incidents/{id}/screenshot  PNG をそのまま返す
+    // POST /incidents/clear        全消去
+    router.get('/incidents', (shelf.Request req) {
+      final list = IncidentTracker.instance.all;
+      return _json({
+        'count': list.length,
+        'incidents': list.map((i) => i.toListJson()).toList(),
+      });
+    });
+
+    router.get('/incidents/<id|[0-9]+>', (shelf.Request req, String id) {
+      final inc = IncidentTracker.instance.byId(int.parse(id));
+      if (inc == null) return _error(404, 'incident $id not found');
+      final includePng =
+          req.url.queryParameters['screenshot'] == 'base64';
+      return _json(inc.toDetailJson(includeScreenshotBase64: includePng));
+    });
+
+    router.get('/incidents/<id|[0-9]+>/screenshot',
+        (shelf.Request req, String id) {
+      final inc = IncidentTracker.instance.byId(int.parse(id));
+      if (inc == null) return _error(404, 'incident $id not found');
+      final png = inc.screenshotPng;
+      if (png == null) {
+        return _error(404, 'no screenshot for incident $id');
+      }
+      return shelf.Response.ok(
+        png,
+        headers: {
+          'Content-Type': 'image/png',
+          'Content-Length': png.length.toString(),
+        },
+      );
+    });
+
+    router.post('/incidents/clear', (shelf.Request req) {
+      IncidentTracker.instance.clear();
+      return _json({'ok': true});
+    });
+
     // ---- ホットリロード補助: VM Service URL を露出 (v0.5) ----
     // 外部 (Mac 側のスクリプト/MCP) がこの URL に WebSocket で繋いで
     // reloadSources を投げると、コード変更を再ビルドなしで反映できる。
@@ -465,6 +860,253 @@ class DevServer {
     });
 
     return router;
+  }
+
+  /// scenario の `{assert: {...}}` step を評価する。
+  ///
+  /// サポートする assertion (複数同時指定 OK、すべて満たした場合のみ ok=true):
+  ///   text_present:  String  — snapshot 内の text にこの文字列が含まれる
+  ///   text_absent:   String  — 含まれない
+  ///   text_equals:   String  — 完全一致する text 要素がある
+  ///   screen:        String  — 現在 screen 名が一致
+  ///   route:         String  — 現在 route が一致
+  ///   element_count_min: int — snapshot.elementCount 以上
+  ///   element_count_max: int — snapshot.elementCount 以下
+  ///   action_exists: String  — 登録 action ID が存在
+  ///   state:         Map     — 指定キーすべての値が一致
+  ///                            (key は Provider 名、value は文字列か number)
+  ///
+  /// 戻り値: { ok: bool, checks: [{name, ok, reason?}], failed?: [...] }
+  Map<String, dynamic> _runAssertion(Map<String, dynamic> a) {
+    final checks = <Map<String, dynamic>>[];
+
+    Map<String, dynamic>? snap;
+    bool needSnap = a.containsKey('text_present') ||
+        a.containsKey('text_absent') ||
+        a.containsKey('text_equals') ||
+        a.containsKey('screen') ||
+        a.containsKey('route') ||
+        a.containsKey('element_count_min') ||
+        a.containsKey('element_count_max');
+    if (needSnap) {
+      try {
+        snap = DevInspector.instance.flatSnapshot();
+      } catch (e) {
+        return {'ok': false, 'error': 'snapshot failed: $e'};
+      }
+    }
+
+    void add(String name, bool ok, [String? reason]) {
+      checks.add({
+        'name': name,
+        'ok': ok,
+        if (!ok && reason != null) 'reason': reason,
+      });
+    }
+
+    // text_present
+    if (a['text_present'] is String) {
+      final needle = a['text_present'] as String;
+      final hit = _findText(snap, contains: needle);
+      add('text_present:$needle', hit != null,
+          hit == null ? 'not found in any element' : null);
+    }
+    // text_absent
+    if (a['text_absent'] is String) {
+      final needle = a['text_absent'] as String;
+      final hit = _findText(snap, contains: needle);
+      add('text_absent:$needle', hit == null,
+          hit != null ? 'found unexpectedly: ${hit['text']}' : null);
+    }
+    // text_equals
+    if (a['text_equals'] is String) {
+      final needle = a['text_equals'] as String;
+      final hit = _findText(snap, equals: needle);
+      add('text_equals:$needle', hit != null,
+          hit == null ? 'no exact match' : null);
+    }
+    // screen
+    if (a['screen'] is String) {
+      final want = a['screen'] as String;
+      final got = snap?['screen'];
+      add('screen=$want', got == want,
+          got != want ? 'got "$got"' : null);
+    }
+    // route
+    if (a['route'] is String) {
+      final want = a['route'] as String;
+      final got = snap?['route'];
+      add('route=$want', got == want,
+          got != want ? 'got "$got"' : null);
+    }
+    // element_count_min
+    if (a['element_count_min'] is num) {
+      final min = (a['element_count_min'] as num).toInt();
+      final got = (snap?['elementCount'] as num?)?.toInt() ?? 0;
+      add('element_count>=$min', got >= min, 'got $got');
+    }
+    // element_count_max
+    if (a['element_count_max'] is num) {
+      final max = (a['element_count_max'] as num).toInt();
+      final got = (snap?['elementCount'] as num?)?.toInt() ?? 0;
+      add('element_count<=$max', got <= max, 'got $got');
+    }
+    // action_exists
+    if (a['action_exists'] is String) {
+      final id = a['action_exists'] as String;
+      final exists = ActionRegistry.instance.get(id) != null;
+      add('action_exists:$id', exists, exists ? null : 'not registered');
+    }
+    // state
+    if (a['state'] is Map) {
+      final wants = (a['state'] as Map).cast<String, dynamic>();
+      final current = KumaStateObserver.instance.latest;
+      wants.forEach((k, want) {
+        final got = current[k];
+        // 緩い比較: 値 or toString() 一致
+        final match = got == want || got?.toString() == want?.toString();
+        add('state[$k]=${jsonEncode(want)}', match,
+            match ? null : 'got ${jsonEncode(got)}');
+      });
+    }
+
+    if (checks.isEmpty) {
+      return {
+        'ok': false,
+        'error': 'empty assertion (no keys recognized)',
+      };
+    }
+    final failed = checks.where((c) => c['ok'] != true).toList();
+    return {
+      'ok': failed.isEmpty,
+      'checks': checks,
+      if (failed.isNotEmpty) 'failedCount': failed.length,
+    };
+  }
+
+  /// snapshot から最初にマッチする要素を返す
+  Map<String, dynamic>? _findText(
+    Map<String, dynamic>? snap, {
+    String? contains,
+    String? equals,
+  }) {
+    if (snap == null) return null;
+    final elements = (snap['elements'] as List?) ?? const [];
+    for (final raw in elements) {
+      final e = raw as Map;
+      final t = e['text']?.toString() ?? '';
+      if (contains != null && t.isNotEmpty && t.contains(contains)) {
+        return e.cast<String, dynamic>();
+      }
+      if (equals != null && t == equals) {
+        return e.cast<String, dynamic>();
+      }
+    }
+    return null;
+  }
+
+  /// 条件付きで待機 (POST /wait_for と scenario の {wait_for:...} step 共通実装)
+  Future<Map<String, dynamic>> _waitFor(Map<String, dynamic> p) async {
+    final timeoutMs = (p['timeout'] as num?)?.toInt() ?? 5000;
+    final intervalMs = (p['interval'] as num?)?.toInt() ?? 100;
+    final sw = Stopwatch()..start();
+
+    // idle 待ち: 「次フレーム未スケジュール」+「フェーズが idle」を
+    // 連続 N 回観測したら idle とみなす
+    if (p['idle'] == true) {
+      final binding = SchedulerBinding.instance;
+      var idleFrames = 0;
+      const requiredIdleFrames = 3;
+      while (sw.elapsedMilliseconds < timeoutMs &&
+          idleFrames < requiredIdleFrames) {
+        await binding.endOfFrame;
+        final isIdle = !binding.hasScheduledFrame &&
+            binding.schedulerPhase == SchedulerPhase.idle;
+        if (isIdle) {
+          idleFrames++;
+        } else {
+          idleFrames = 0;
+        }
+      }
+      sw.stop();
+      return {
+        'ok': idleFrames >= requiredIdleFrames,
+        'idle': true,
+        'idleFrames': idleFrames,
+        'elapsed': sw.elapsedMilliseconds,
+        if (idleFrames < requiredIdleFrames) 'timeout': true,
+      };
+    }
+
+    final text = p['text'] as String?;
+    final type = p['type'] as String?;
+    final id = p['id'] as String?;
+    final exact = p['exact'] == true;
+
+    if (text == null && type == null && id == null) {
+      return {
+        'ok': false,
+        'error': 'wait_for requires one of {text, type, id, idle:true}',
+      };
+    }
+
+    while (sw.elapsedMilliseconds < timeoutMs) {
+      // id (registered action) チェック
+      if (id != null && ActionRegistry.instance.get(id) != null) {
+        sw.stop();
+        return {
+          'ok': true,
+          'found': true,
+          'matched': {'kind': 'action', 'id': id},
+          'elapsed': sw.elapsedMilliseconds,
+        };
+      }
+
+      // snapshot から text/type マッチ
+      if (text != null || type != null) {
+        Map<String, dynamic>? snap;
+        try {
+          snap = DevInspector.instance.flatSnapshot();
+        } catch (_) {}
+        if (snap != null) {
+          final elements = (snap['elements'] as List?) ?? const [];
+          for (final raw in elements) {
+            final e = raw as Map;
+            if (text != null) {
+              final t = e['text']?.toString() ?? '';
+              if (t.isNotEmpty && (exact ? t == text : t.contains(text))) {
+                sw.stop();
+                return {
+                  'ok': true,
+                  'found': true,
+                  'matched': e,
+                  'elapsed': sw.elapsedMilliseconds,
+                };
+              }
+            }
+            if (type != null && e['type'] == type) {
+              sw.stop();
+              return {
+                'ok': true,
+                'found': true,
+                'matched': e,
+                'elapsed': sw.elapsedMilliseconds,
+              };
+            }
+          }
+        }
+      }
+
+      await Future.delayed(Duration(milliseconds: intervalMs));
+    }
+
+    sw.stop();
+    return {
+      'ok': false,
+      'timeout': true,
+      'elapsed': sw.elapsedMilliseconds,
+      'criteria': p,
+    };
   }
 
   shelf.Response _json(Object data) {

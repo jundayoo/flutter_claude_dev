@@ -164,15 +164,24 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="find_elements",
             description=(
-                "Find Widgets in the tree by text, type, or key. "
-                "Useful for locating elements that aren't registered as KumaInteractive."
+                "Find Widgets in the tree. Supports: text (partial match), "
+                "type (runtimeType), key (substring), intent (semantic match "
+                "via synonyms like '送信'/'保存'/'削除'/'追加'/'再生'/'停止' etc.), "
+                "and near (sort by distance from x,y)."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string", "description": "Exact or partial Text widget content"},
-                    "type": {"type": "string", "description": "Widget runtime type name"},
-                    "key": {"type": "string", "description": "Substring match against Widget key"},
+                    "text": {"type": "string"},
+                    "type": {"type": "string"},
+                    "key": {"type": "string"},
+                    "intent": {
+                        "type": "string",
+                        "description": "Semantic intent: 送信/戻る/保存/削除/追加/再生/停止/設定/次へ/前へ/検索/メニュー"
+                    },
+                    "x": {"type": "number", "description": "For near sorting"},
+                    "y": {"type": "number"},
+                    "limit": {"type": "integer", "default": 50},
                 },
             },
         ),
@@ -210,7 +219,33 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Trigger Flutter hot reload via the Dart VM Service. "
                 "Re-runs main() preserving app state. Useful after editing "
-                "Dart source files. Requires the app to be running in debug mode."
+                "Dart source files. Requires the app to be launched via "
+                "`flutter run` (not just `adb install`)."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="restart_app",
+            description=(
+                "Hard-restart the app on the device via adb. "
+                "Stops the current process and starts the activity again. "
+                "Clears all in-memory state (a true cold start). "
+                "Defaults to FLUTTER_APP_PACKAGE env var; override with `package`."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "package": {"type": "string", "description": "e.g. com.example.app"},
+                    "activity": {"type": "string", "description": "default: .MainActivity"},
+                    "device": {"type": "string", "description": "adb -s <serial>"},
+                },
+            },
+        ),
+        Tool(
+            name="restart_logical",
+            description=(
+                "Trigger a logical restart by calling DevServer's onRestartRequested. "
+                "Does not kill the process; depends on app-side wiring."
             ),
             inputSchema={"type": "object", "properties": {}},
         ),
@@ -238,6 +273,128 @@ async def list_tools() -> list[Tool]:
                     "steps": {"type": "integer"},
                 },
                 "required": ["type"],
+            },
+        ),
+        Tool(
+            name="get_annotations",
+            description=(
+                "Get human-drawn annotations on the dashboard screenshot. "
+                "Each annotation has a bounds rectangle, an optional note "
+                "(e.g. 'add a button here'), and the captured screen name. "
+                "Use this to receive visual UI-direction from the human."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="delete_annotation",
+            description="Remove a specific annotation by id.",
+            inputSchema={
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "required": ["id"],
+            },
+        ),
+        Tool(
+            name="clear_annotations",
+            description="Remove all annotations.",
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="get_incidents",
+            description=(
+                "List captured incidents (uncaught errors with full context: "
+                "screenshot, UI snapshot, provider state, recent logs). "
+                "Optionally fetch one by id."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "with_screenshot": {"type": "boolean"},
+                },
+            },
+        ),
+        Tool(
+            name="wait_for",
+            description=(
+                "Block until a condition is met or timeout. Conditions (one of):\n"
+                "  text: 'completed'       UI element with that text appears\n"
+                "  type: 'TextField'        Widget of that type appears\n"
+                "  id: 'submit-button'     Registered action with that id appears\n"
+                "  idle: true              UI is idle (no scheduled frames)\n"
+                "Optional: timeout (ms, default 5000), interval (ms), exact (bool)."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "type": {"type": "string"},
+                    "id": {"type": "string"},
+                    "idle": {"type": "boolean"},
+                    "exact": {"type": "boolean"},
+                    "timeout": {"type": "integer"},
+                    "interval": {"type": "integer"},
+                },
+            },
+        ),
+        Tool(
+            name="baseline_save",
+            description=(
+                "Save the current screen as a named baseline for visual "
+                "regression testing. Call this when UI is in a known-good "
+                "state. Later use baseline_diff to detect visual changes."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "ratio": {"type": "number", "default": 1.0},
+                },
+                "required": ["name"],
+            },
+        ),
+        Tool(
+            name="baseline_diff",
+            description=(
+                "Compare the current screen against a saved baseline. "
+                "Returns a diff PNG (changed pixels highlighted in red) "
+                "and statistics (diff pixel count, ratio, size change)."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "ratio": {"type": "number", "default": 1.0},
+                    "threshold": {"type": "integer", "default": 30},
+                },
+                "required": ["name"],
+            },
+        ),
+        Tool(
+            name="baseline_list",
+            description="List all saved baselines.",
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="input_text",
+            description=(
+                "Type text into a TextField. Target one of:\n"
+                "  focused: true   the currently focused field\n"
+                "  x, y            field whose bounds contain this point\n"
+                "  index: N        N-th EditableText (0-indexed)\n"
+                "Optional append:true to append instead of replace."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "focused": {"type": "boolean"},
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "index": {"type": "integer"},
+                    "append": {"type": "boolean"},
+                },
+                "required": ["text"],
             },
         ),
     ]
@@ -331,13 +488,14 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
                 return [TextContent(type="text", text=r.text)]
 
             if name == "find_elements":
-                q = []
-                for k in ("text", "type", "key"):
-                    v = arguments.get(k)
-                    if v:
-                        q.append(f"{k}={httpx.QueryParams({k:v})[k]}")
-                qs = "&".join(q)
-                r = await _http(client, "GET", f"/find?{qs}" if qs else "/find")
+                params = {
+                    k: arguments[k]
+                    for k in ("text", "type", "key", "intent", "x", "y", "limit")
+                    if k in arguments and arguments[k] is not None
+                }
+                r = await client.get(f"{DEV_SERVER}/find", params=params,
+                                     timeout=HTTP_TIMEOUT)
+                r.raise_for_status()
                 return [TextContent(type="text", text=r.text)]
 
             if name == "scenario":
@@ -352,6 +510,115 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
                 payload = {k: v for k, v in arguments.items() if v is not None}
                 r = await _http(client, "POST", "/gesture", json=payload)
                 return [TextContent(type="text", text=r.text)]
+
+            if name == "restart_app":
+                pkg = arguments.get("package") or os.environ.get(
+                    "FLUTTER_APP_PACKAGE", "")
+                if not pkg:
+                    return [TextContent(
+                        type="text",
+                        text=("Need 'package' argument or FLUTTER_APP_PACKAGE "
+                              "env var (e.g. com.example.app)"),
+                    )]
+                activity = arguments.get("activity") or ".MainActivity"
+                device = arguments.get("device")
+                adb_base = ["adb"]
+                if device:
+                    adb_base += ["-s", device]
+                stop = subprocess.run(
+                    adb_base + ["shell", "am", "force-stop", pkg],
+                    timeout=10, capture_output=True, text=True,
+                )
+                await asyncio.sleep(0.5)
+                start = subprocess.run(
+                    adb_base + ["shell", "am", "start", "-n", f"{pkg}/{activity}"],
+                    timeout=10, capture_output=True, text=True,
+                )
+                return [TextContent(type="text", text=json.dumps({
+                    "ok": stop.returncode == 0 and start.returncode == 0,
+                    "package": pkg,
+                    "activity": activity,
+                    "stop_stdout": stop.stdout.strip(),
+                    "stop_stderr": stop.stderr.strip(),
+                    "start_stdout": start.stdout.strip(),
+                    "start_stderr": start.stderr.strip(),
+                }, ensure_ascii=False, indent=2))]
+
+            if name == "restart_logical":
+                r = await _http(client, "POST", "/restart-app")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "get_annotations":
+                r = await _http(client, "GET", "/annotations")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "delete_annotation":
+                r = await _http(client, "DELETE", f"/annotations/{arguments['id']}")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "clear_annotations":
+                r = await _http(client, "POST", "/annotations/clear")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "get_incidents":
+                if "id" in arguments:
+                    qs = "?screenshot=base64" if arguments.get("with_screenshot") else ""
+                    r = await _http(client, "GET", f"/incidents/{arguments['id']}{qs}")
+                else:
+                    r = await _http(client, "GET", "/incidents")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "wait_for":
+                payload = {k: v for k, v in arguments.items() if v is not None}
+                r = await _http(client, "POST", "/wait_for", json=payload)
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "input_text":
+                payload = {k: v for k, v in arguments.items() if v is not None}
+                r = await _http(client, "POST", "/input", json=payload)
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "baseline_save":
+                params = {
+                    "name": arguments["name"],
+                    "ratio": arguments.get("ratio", 1.0),
+                }
+                r = await client.post(
+                    f"{DEV_SERVER}/baseline/save",
+                    params=params, timeout=HTTP_TIMEOUT,
+                )
+                r.raise_for_status()
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "baseline_list":
+                r = await _http(client, "GET", "/baseline")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "baseline_diff":
+                params = {
+                    "name": arguments["name"],
+                    "ratio": arguments.get("ratio", 1.0),
+                    "threshold": arguments.get("threshold", 30),
+                }
+                r = await client.get(
+                    f"{DEV_SERVER}/baseline/diff",
+                    params=params, timeout=HTTP_TIMEOUT,
+                )
+                r.raise_for_status()
+                stats = {
+                    "diffPixels": r.headers.get("X-Diff-Pixels"),
+                    "totalPixels": r.headers.get("X-Diff-Total"),
+                    "diffRatio": r.headers.get("X-Diff-Ratio"),
+                    "sizeChanged": r.headers.get("X-Diff-SizeChanged"),
+                }
+                b64 = base64.b64encode(r.content).decode()
+                return [
+                    ImageContent(type="image", data=b64, mimeType="image/png"),
+                    TextContent(
+                        type="text",
+                        text=json.dumps(stats, indent=2),
+                    ),
+                ]
 
             if name == "hot_reload":
                 # 1. DevServer から VM Service URL を取得

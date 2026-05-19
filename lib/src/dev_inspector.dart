@@ -190,41 +190,134 @@ class DevInspector {
     };
   }
 
-  /// テキストやWidget typeで要素を検索。`text`や`type`、`keyContains`で指定。
+  /// テキストや Widget type、座標近接、意図 (緩い同義語マッチ) で要素を検索。
+  ///
+  /// パラメータすべて optional (組み合わせ可):
+  ///   * [text]: Text widget の data に部分一致
+  ///   * [type]: Widget の runtimeType 一致
+  ///   * [keyContains]: Widget.key の文字列表現に部分一致
+  ///   * [intent]: 同義語辞書ベースの意図マッチ
+  ///       例: intent='送信' → "送信" "送る" "SEND" "submit" "OK" "確定" "完了"
+  ///       のいずれかを含む Text にヒット
+  ///   * [near]: その座標から近い順にソートして上位 [limit] 個返す
+  ///       (single Offset, 論理座標)
+  ///   * [limit]: 戻り値の上限 (default 50)
   List<Map<String, dynamic>> find({
     String? text,
     String? type,
     String? keyContains,
+    String? intent,
+    Offset? near,
+    int limit = 50,
   }) {
-    final results = <Map<String, dynamic>>[];
+    final results = <_FindHit>[];
     final root = WidgetsBinding.instance.rootElement;
-    if (root == null) return results;
+    if (root == null) return const [];
+
+    final intentTerms = intent != null ? _intentSynonyms(intent) : null;
 
     void visit(Element e) {
       final widget = e.widget;
       bool match = false;
+      String? hitReason;
 
       if (text != null) {
-        if (widget is Text && widget.data == text) match = true;
-        if (widget is Text && widget.data?.contains(text) == true) match = true;
+        if (widget is Text && widget.data?.contains(text) == true) {
+          match = true;
+          hitReason = 'text';
+        }
       }
-      if (type != null && widget.runtimeType.toString() == type) match = true;
-      if (keyContains != null &&
+      if (!match && type != null && widget.runtimeType.toString() == type) {
+        match = true;
+        hitReason = 'type';
+      }
+      if (!match &&
+          keyContains != null &&
           widget.key?.toString().contains(keyContains) == true) {
         match = true;
+        hitReason = 'key';
+      }
+      if (!match && intentTerms != null) {
+        String? hay;
+        if (widget is Text) {
+          hay = widget.data;
+        } else if (widget is RichText) {
+          hay = widget.text.toPlainText();
+        }
+        if (hay != null && hay.isNotEmpty) {
+          final low = hay.toLowerCase();
+          for (final term in intentTerms) {
+            if (low.contains(term.toLowerCase())) {
+              match = true;
+              hitReason = 'intent:$term';
+              break;
+            }
+          }
+        }
       }
 
       if (match) {
         final dump = _walk(e, 0, 2);
-        results.add(dump);
+        dump['hitReason'] = hitReason;
+        // near 用に center を計算
+        double? cx;
+        double? cy;
+        final ro = e.renderObject;
+        if (ro is RenderBox && ro.hasSize) {
+          final pos = ro.localToGlobal(Offset.zero);
+          cx = pos.dx + ro.size.width / 2;
+          cy = pos.dy + ro.size.height / 2;
+        }
+        results.add(_FindHit(dump, cx, cy));
       }
 
       e.visitChildren(visit);
     }
 
     root.visitChildren(visit);
-    return results;
+
+    // near でソート
+    if (near != null) {
+      results.sort((a, b) {
+        final da = a.distanceTo(near);
+        final db = b.distanceTo(near);
+        return da.compareTo(db);
+      });
+      // 距離も注釈
+      for (final h in results) {
+        h.json['distanceFromNear'] = h.distanceTo(near).round();
+      }
+    }
+
+    return results.take(limit).map((h) => h.json).toList();
   }
+
+  static const _kIntentMap = {
+    '送信': ['送信', '送る', 'send', 'submit', 'OK', 'ok', '確定', '完了'],
+    '戻る': ['戻る', 'back', '×', '✕', 'close', '閉じる', 'もどる'],
+    '保存': ['保存', 'save', 'ほぞん', 'セーブ'],
+    '削除': ['削除', 'けす', '消す', 'delete', '×', '✕', 'remove'],
+    '追加': ['追加', '+', '足す', 'add', 'あたらしい', '作成', '新規', 'create', '+ あたらしい'],
+    '再生': ['再生', 'play', 'さいせい', 'スタート', 'start', '▶'],
+    '停止': ['停止', 'stop', 'とめる', 'やめる', 'pause', '■'],
+    '設定': ['設定', 'settings', 'せってい', 'config'],
+    '次へ': ['次へ', 'next', 'つぎ', '→'],
+    '前へ': ['前へ', 'prev', 'previous', 'まえ', '←'],
+    '検索': ['検索', 'search', 'さがす'],
+    'メニュー': ['メニュー', 'menu', '≡', '...', '⋮'],
+  };
+
+  static List<String> _intentSynonyms(String intent) {
+    final low = intent.toLowerCase();
+    for (final entry in _kIntentMap.entries) {
+      if (entry.key.toLowerCase() == low) return entry.value;
+    }
+    // 辞書にない場合は intent 自体だけを term として扱う
+    return [intent];
+  }
+
+  /// near パラメータでソートするための内部ヘルパー
+  // (実装は class 末尾に _FindHit として持つ)
 
   String _colorToHex(Color c) {
     final int r = (c.r * 255).round();
@@ -240,5 +333,20 @@ class DevInspector {
         '${g.toRadixString(16).padLeft(2, '0')}'
         '${b.toRadixString(16).padLeft(2, '0')}'
         '${a.toRadixString(16).padLeft(2, '0')}';
+  }
+}
+
+/// `find(near:...)` でソートするための内部ヘルパー。
+class _FindHit {
+  _FindHit(this.json, this.centerX, this.centerY);
+  final Map<String, dynamic> json;
+  final double? centerX;
+  final double? centerY;
+
+  double distanceTo(Offset target) {
+    if (centerX == null || centerY == null) return double.infinity;
+    final dx = centerX! - target.dx;
+    final dy = centerY! - target.dy;
+    return (dx * dx + dy * dy);
   }
 }

@@ -1,5 +1,9 @@
 /// `GET /` で返す Web ダッシュボードの HTML。
 /// 単一ファイル (HTML+CSS+JS) で、依存ライブラリなし。
+///
+/// v0.7 追加: スクショ上に SVG overlay を重ねて、矩形 / 矢印 / 自由線 / 点で
+/// 注釈を描ける。描き終わったらメモを入れて `/annotations` に POST する。
+/// 既存 annotation は半透明で重ね描画される。
 const dashboardHtml = r'''
 <!DOCTYPE html>
 <html lang="ja">
@@ -38,16 +42,12 @@ const dashboardHtml = r'''
     padding: 0 16px;
     gap: 16px;
   }
-  header h1 {
-    margin: 0;
-    font-size: 14px;
-    color: var(--accent);
-  }
+  header h1 { margin: 0; font-size: 14px; color: var(--accent); }
   header .meta { color: var(--muted); font-size: 11px; }
   header .stat { margin-left: auto; font-size: 11px; }
   .grid {
     display: grid;
-    grid-template-columns: 360px 1fr 380px;
+    grid-template-columns: 380px 1fr 380px;
     gap: 1px;
     background: var(--border);
     height: calc(100vh - 44px);
@@ -60,19 +60,113 @@ const dashboardHtml = r'''
     text-transform: uppercase;
     letter-spacing: 0.1em;
   }
-  /* スクショ */
-  #shot-wrap {
+  /* ツールバー */
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .tools button {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 11px;
+    cursor: pointer;
+    font-family: ui-monospace, monospace;
+  }
+  .tools button:hover { border-color: var(--accent); }
+  .tools button.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .tools .sep { width: 1px; background: var(--border); margin: 0 4px; }
+  /* スクショ + overlay */
+  #shot-stage {
+    position: relative;
     background: #000;
     border-radius: 8px;
-    padding: 8px;
-    text-align: center;
+    overflow: hidden;
     border: 1px solid var(--border);
+    line-height: 0; /* img の下余白を消す */
   }
   #shot {
-    max-width: 100%;
-    max-height: calc(100vh - 200px);
-    border-radius: 4px;
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
   }
+  #ann-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+  #ann-svg.select-mode { cursor: default; }
+  .ann-shape {
+    fill: rgba(255, 123, 84, 0.12);
+    stroke: var(--accent);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+  }
+  .ann-shape.preview {
+    fill: rgba(255, 123, 84, 0.06);
+    stroke-dasharray: 4 3;
+  }
+  .ann-label {
+    fill: var(--accent);
+    font-size: 10px;
+    font-weight: 700;
+    paint-order: stroke;
+    stroke: #000;
+    stroke-width: 3;
+    stroke-linejoin: round;
+  }
+  .ann-shape.point {
+    fill: var(--accent);
+    stroke: #fff;
+    stroke-width: 1.5;
+  }
+  /* 注釈一覧 */
+  .ann-list {
+    margin-top: 12px;
+    max-height: 180px;
+    overflow: auto;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  .ann-item {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .ann-item .badge {
+    background: var(--accent);
+    color: #fff;
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-size: 10px;
+    font-family: ui-monospace, monospace;
+    flex-shrink: 0;
+  }
+  .ann-item .note { flex: 1; word-break: break-word; }
+  .ann-item .del {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .ann-item .del:hover { color: var(--err); border-color: var(--err); }
   /* 要素リスト */
   .elem {
     padding: 6px 8px;
@@ -80,7 +174,6 @@ const dashboardHtml = r'''
     font-size: 11px;
     display: flex;
     gap: 8px;
-    cursor: default;
   }
   .elem:hover { background: var(--panel); }
   .elem .type {
@@ -130,8 +223,8 @@ const dashboardHtml = r'''
   .log.error { color: var(--err); }
   .log .ts { color: var(--muted); margin-right: 6px; font-size: 10px; }
   .log .tag { color: var(--info); margin-right: 6px; }
-  /* 切り替えタブ */
-  .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+  /* スクショ更新レート */
+  .tabs { display: flex; gap: 4px; margin-top: 8px; }
   .tab {
     padding: 4px 10px;
     background: var(--panel);
@@ -151,6 +244,56 @@ const dashboardHtml = r'''
     margin-right: 6px;
   }
   .status-dot.live { background: var(--good); }
+  /* 注釈入力ダイアログ */
+  .dialog-bg {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .dialog-bg.open { display: flex; }
+  .dialog {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    width: 360px;
+  }
+  .dialog h3 { margin: 0 0 8px; font-size: 14px; color: var(--accent); }
+  .dialog textarea {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px;
+    font: 13px ui-monospace, monospace;
+    resize: vertical;
+    min-height: 80px;
+  }
+  .dialog .row {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    justify-content: flex-end;
+  }
+  .dialog button {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 14px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .dialog button.primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
 </style>
 </head>
 <body>
@@ -163,17 +306,32 @@ const dashboardHtml = r'''
 </header>
 <div class="grid">
 
-  <!-- 左: スクショ -->
+  <!-- 左: スクショ + 注釈 -->
   <div class="col">
     <h2>🖼 screen <span style="color:var(--muted)" id="shot-info"></span></h2>
-    <div id="shot-wrap">
-      <img id="shot" alt="screenshot" />
+    <div class="tools">
+      <button data-tool="select" class="active" title="表示のみ">↖</button>
+      <button data-tool="rect" title="矩形">▭</button>
+      <button data-tool="arrow" title="矢印">↗</button>
+      <button data-tool="freehand" title="自由線">✎</button>
+      <button data-tool="point" title="点">⊙</button>
+      <span class="sep"></span>
+      <button id="ann-clear" title="全消去">🗑</button>
     </div>
-    <div class="tabs" style="margin-top:12px">
+    <div id="shot-stage">
+      <img id="shot" alt="screenshot" />
+      <svg id="ann-svg" class="select-mode"
+           preserveAspectRatio="none" viewBox="0 0 411 960"></svg>
+    </div>
+    <div class="tabs">
       <div class="tab active" data-rate="500">2 fps</div>
       <div class="tab" data-rate="1000">1 fps</div>
       <div class="tab" data-rate="2500">0.4 fps</div>
       <div class="tab" data-rate="0">manual</div>
+    </div>
+    <div class="ann-list">
+      <h2 style="margin-bottom:6px">🖊 annotations <span style="color:var(--muted)" id="ann-info"></span></h2>
+      <div id="ann-items"></div>
     </div>
   </div>
 
@@ -193,14 +351,37 @@ const dashboardHtml = r'''
 
 </div>
 
+<!-- 注釈テキスト入力ダイアログ -->
+<div class="dialog-bg" id="note-dlg">
+  <div class="dialog">
+    <h3>🖊 ここに何をしてほしい？</h3>
+    <textarea id="note-text" placeholder="例: ここにロックボタンを追加 / この色を赤に / フォントもっと太く"></textarea>
+    <div class="row">
+      <button id="note-cancel">キャンセル</button>
+      <button class="primary" id="note-ok">送信</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const $ = sel => document.querySelector(sel);
 const $$ = sel => document.querySelectorAll(sel);
 
+// --------- 状態 ---------
 let shotIntervalMs = 500;
 let shotTimer = null;
 let shotInflight = false;
+let screenSize = { w: 411, h: 960, pixelRatio: 2.625 };
+let currentScreen = null;
+let currentRoute = null;
 
+let tool = 'select';
+let drawing = null; // {shape, start:{x,y}, points:[[x,y],...], previewEl}
+
+const svg = $('#ann-svg');
+const shotImg = $('#shot');
+
+// --------- スクショ自動更新 ---------
 async function refreshShot() {
   if (shotInflight) return;
   shotInflight = true;
@@ -208,7 +389,7 @@ async function refreshShot() {
     const t0 = performance.now();
     const r = await fetch('/screenshot?ratio=0.6&t=' + Date.now(), { cache: 'no-store' });
     const blob = await r.blob();
-    $('#shot').src = URL.createObjectURL(blob);
+    shotImg.src = URL.createObjectURL(blob);
     const dt = (performance.now() - t0).toFixed(0);
     $('#shot-info').textContent = `${(blob.size/1024).toFixed(0)}KB / ${dt}ms`;
   } catch (e) {
@@ -220,9 +401,7 @@ async function refreshShot() {
 function setShotRate(ms) {
   shotIntervalMs = ms;
   if (shotTimer) clearInterval(shotTimer);
-  if (ms > 0) {
-    shotTimer = setInterval(refreshShot, ms);
-  }
+  if (ms > 0) shotTimer = setInterval(refreshShot, ms);
   refreshShot();
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => {
@@ -231,13 +410,21 @@ $$('.tab').forEach(t => t.addEventListener('click', () => {
   setShotRate(parseInt(t.dataset.rate, 10));
 }));
 
+// --------- snapshot 取得 ---------
 async function refreshSnapshot() {
   try {
     const r = await fetch('/snapshot', { cache: 'no-store' });
     const d = await r.json();
+    currentScreen = d.screen;
+    currentRoute = d.route;
     $('#meta-screen').textContent = 'screen: ' + (d.screen || '—');
     $('#meta-route').textContent = 'route: ' + (d.route || '—');
     $('#snap-info').textContent = `${d.elementCount} elements`;
+
+    if (d.screenSize) {
+      screenSize = d.screenSize;
+      svg.setAttribute('viewBox', `0 0 ${screenSize.w} ${screenSize.h}`);
+    }
 
     const list = $('#elements');
     list.innerHTML = '';
@@ -246,7 +433,7 @@ async function refreshSnapshot() {
       row.className = 'elem';
       const t = e.text || '';
       row.innerHTML =
-        `<span class="type">${e.type}</span>` +
+        `<span class="type">${escapeHtml(e.type)}</span>` +
         `<span class="text">${t ? escapeHtml(t.slice(0, 60)) : '·'}</span>` +
         `<span class="bounds">${e.bounds ? `[${e.bounds.join(',')}]` : ''}</span>`;
       list.appendChild(row);
@@ -256,6 +443,7 @@ async function refreshSnapshot() {
   }
 }
 
+// --------- アクション一覧 ---------
 async function refreshActions() {
   try {
     const r = await fetch('/actions', { cache: 'no-store' });
@@ -272,7 +460,6 @@ async function refreshActions() {
     }
   } catch (_) {}
 }
-
 async function invokeAction(id) {
   try {
     await fetch('/action', {
@@ -286,11 +473,240 @@ async function invokeAction(id) {
 }
 
 function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, c =>
+  return String(s).replace(/[&<>"']/g, c =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-// WebSocket でログ stream
+// --------- ツール選択 ---------
+$$('.tools button[data-tool]').forEach(b => b.addEventListener('click', () => {
+  tool = b.dataset.tool;
+  $$('.tools button[data-tool]').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  svg.classList.toggle('select-mode', tool === 'select');
+}));
+
+// --------- 注釈描画 ---------
+function svgPoint(evt) {
+  const pt = svg.createSVGPoint();
+  pt.x = evt.clientX;
+  pt.y = evt.clientY;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: 0, y: 0 };
+  const p = pt.matrixTransform(ctm.inverse());
+  return { x: p.x, y: p.y };
+}
+
+function el(tag, attrs) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+
+function startDrawing(p) {
+  drawing = { shape: tool, start: p, points: [[p.x, p.y]], previewEl: null };
+  let prev;
+  if (tool === 'rect') {
+    prev = el('rect', { x: p.x, y: p.y, width: 1, height: 1, class: 'ann-shape preview' });
+  } else if (tool === 'arrow') {
+    prev = el('line', { x1: p.x, y1: p.y, x2: p.x, y2: p.y, class: 'ann-shape preview' });
+  } else if (tool === 'freehand') {
+    prev = el('polyline', { points: `${p.x},${p.y}`, fill: 'none', class: 'ann-shape preview' });
+  } else if (tool === 'point') {
+    prev = el('circle', { cx: p.x, cy: p.y, r: 6, class: 'ann-shape point' });
+  }
+  if (prev) svg.appendChild(prev);
+  drawing.previewEl = prev;
+}
+function updateDrawing(p) {
+  if (!drawing) return;
+  drawing.points.push([p.x, p.y]);
+  const e = drawing.previewEl;
+  if (!e) return;
+  if (drawing.shape === 'rect') {
+    const x = Math.min(drawing.start.x, p.x);
+    const y = Math.min(drawing.start.y, p.y);
+    const w = Math.abs(p.x - drawing.start.x);
+    const h = Math.abs(p.y - drawing.start.y);
+    e.setAttribute('x', x); e.setAttribute('y', y);
+    e.setAttribute('width', w); e.setAttribute('height', h);
+  } else if (drawing.shape === 'arrow') {
+    e.setAttribute('x2', p.x); e.setAttribute('y2', p.y);
+  } else if (drawing.shape === 'freehand') {
+    const pts = drawing.points.map(([x,y]) => `${x},${y}`).join(' ');
+    e.setAttribute('points', pts);
+  }
+}
+function endDrawing(p) {
+  if (!drawing) return;
+  if (drawing.previewEl) svg.removeChild(drawing.previewEl);
+
+  // bounds 計算
+  const xs = drawing.points.map(p => p[0]);
+  const ys = drawing.points.map(p => p[1]);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  const w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+  const annData = {
+    shape: drawing.shape,
+    bounds: [x, y, Math.max(w, 1), Math.max(h, 1)],
+    path: drawing.shape === 'freehand' || drawing.shape === 'arrow' ? drawing.points : [],
+    screen: currentScreen,
+    route: currentRoute,
+  };
+  drawing = null;
+  promptAndPost(annData);
+}
+
+svg.addEventListener('mousedown', evt => {
+  if (tool === 'select') return;
+  evt.preventDefault();
+  startDrawing(svgPoint(evt));
+});
+svg.addEventListener('mousemove', evt => {
+  if (!drawing) return;
+  updateDrawing(svgPoint(evt));
+});
+window.addEventListener('mouseup', evt => {
+  if (!drawing) return;
+  endDrawing(svgPoint(evt));
+});
+
+// --------- 注釈ダイアログ ---------
+let pendingAnn = null;
+function promptAndPost(annData) {
+  pendingAnn = annData;
+  $('#note-text').value = '';
+  $('#note-dlg').classList.add('open');
+  setTimeout(() => $('#note-text').focus(), 50);
+}
+$('#note-ok').addEventListener('click', async () => {
+  const note = $('#note-text').value.trim();
+  if (!pendingAnn) return;
+  if (note) pendingAnn.note = note;
+  try {
+    await fetch('/annotations', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(pendingAnn),
+    });
+    refreshAnnotations();
+  } catch (e) { console.error(e); }
+  pendingAnn = null;
+  $('#note-dlg').classList.remove('open');
+});
+$('#note-cancel').addEventListener('click', () => {
+  pendingAnn = null;
+  $('#note-dlg').classList.remove('open');
+});
+$('#note-text').addEventListener('keydown', evt => {
+  if (evt.key === 'Enter' && (evt.metaKey || evt.ctrlKey)) {
+    $('#note-ok').click();
+  } else if (evt.key === 'Escape') {
+    $('#note-cancel').click();
+  }
+});
+
+// --------- 注釈描画 (既存) ---------
+async function refreshAnnotations() {
+  try {
+    const r = await fetch('/annotations', { cache: 'no-store' });
+    const d = await r.json();
+    renderAnnotations(d.annotations || []);
+    renderAnnList(d.annotations || []);
+    $('#ann-info').textContent = `${d.count} pinned`;
+  } catch (_) {}
+}
+function renderAnnotations(items) {
+  // 既存 (drawing 中 preview 以外) を消す
+  [...svg.querySelectorAll('[data-ann-id]')].forEach(n => n.remove());
+  for (const a of items) {
+    const id = a.id;
+    if (a.shape === 'rect') {
+      const r = el('rect', {
+        'data-ann-id': id,
+        x: a.bounds[0], y: a.bounds[1],
+        width: a.bounds[2], height: a.bounds[3],
+        class: 'ann-shape',
+      });
+      svg.appendChild(r);
+    } else if (a.shape === 'arrow' && a.path?.length >= 2) {
+      const p0 = a.path[0], p1 = a.path[a.path.length - 1];
+      const line = el('line', {
+        'data-ann-id': id,
+        x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1],
+        class: 'ann-shape',
+      });
+      svg.appendChild(line);
+      // 矢じり
+      const ang = Math.atan2(p1[1]-p0[1], p1[0]-p0[0]);
+      const ah = 8;
+      const aw = 5;
+      const tipR = el('polygon', {
+        'data-ann-id': id,
+        points: [
+          [p1[0], p1[1]],
+          [p1[0] - ah*Math.cos(ang) + aw*Math.sin(ang), p1[1] - ah*Math.sin(ang) - aw*Math.cos(ang)],
+          [p1[0] - ah*Math.cos(ang) - aw*Math.sin(ang), p1[1] - ah*Math.sin(ang) + aw*Math.cos(ang)],
+        ].map(p => p.join(',')).join(' '),
+        class: 'ann-shape',
+      });
+      svg.appendChild(tipR);
+    } else if (a.shape === 'freehand' && a.path?.length) {
+      const poly = el('polyline', {
+        'data-ann-id': id,
+        points: a.path.map(([x,y]) => `${x},${y}`).join(' '),
+        fill: 'none',
+        class: 'ann-shape',
+      });
+      svg.appendChild(poly);
+    } else if (a.shape === 'point') {
+      const c = el('circle', {
+        'data-ann-id': id,
+        cx: a.bounds[0], cy: a.bounds[1], r: 6,
+        class: 'ann-shape point',
+      });
+      svg.appendChild(c);
+    }
+    // ラベル
+    const lx = a.bounds[0] + 2;
+    const ly = Math.max(a.bounds[1] - 4, 10);
+    const lbl = el('text', {
+      'data-ann-id': id,
+      x: lx, y: ly, class: 'ann-label',
+    });
+    lbl.textContent = `#${id}` + (a.note ? `: ${a.note.slice(0, 24)}` : '');
+    svg.appendChild(lbl);
+  }
+}
+function renderAnnList(items) {
+  const box = $('#ann-items');
+  box.innerHTML = '';
+  if (!items.length) {
+    box.innerHTML = '<div style="color:var(--muted);padding:6px;font-size:11px">なし — 上のスクショに描いて指示を残せます</div>';
+    return;
+  }
+  for (const a of items.slice().reverse()) {
+    const row = document.createElement('div');
+    row.className = 'ann-item';
+    row.innerHTML = `
+      <span class="badge">#${a.id} ${a.shape}</span>
+      <span class="note">${escapeHtml(a.note || '(no note)')}</span>
+      <button class="del" data-id="${a.id}">delete</button>
+    `;
+    row.querySelector('.del').addEventListener('click', async () => {
+      await fetch(`/annotations/${a.id}`, { method: 'DELETE' });
+      refreshAnnotations();
+    });
+    box.appendChild(row);
+  }
+}
+
+$('#ann-clear').addEventListener('click', async () => {
+  if (!confirm('全 annotation を消去しますか？')) return;
+  await fetch('/annotations/clear', { method: 'POST' });
+  refreshAnnotations();
+});
+
+// --------- WebSocket でログ stream ---------
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${proto}//${location.host}/ws/logs`);
@@ -314,7 +730,6 @@ function connectWS() {
         (e.tag ? `<span class="tag">[${escapeHtml(e.tag)}]</span>` : '') +
         escapeHtml(e.message);
       $('#logs').prepend(div);
-      // 最大 300 行
       while ($('#logs').childElementCount > 300) {
         $('#logs').lastElementChild.remove();
       }
@@ -322,13 +737,15 @@ function connectWS() {
   };
 }
 
-// 初期化
+// --------- 初期化 ---------
 setShotRate(500);
 refreshSnapshot();
 refreshActions();
+refreshAnnotations();
 connectWS();
 setInterval(refreshSnapshot, 1500);
 setInterval(refreshActions, 3000);
+setInterval(refreshAnnotations, 2000);
 </script>
 </body>
 </html>

@@ -3,6 +3,8 @@ import 'dart:developer' as dev;
 
 import 'package:flutter/foundation.dart';
 
+import 'incident_tracker.dart';
+
 /// アプリ内ログをキャプチャして、DevServer 経由で取得できるようにする。
 class DevLogger {
   DevLogger._();
@@ -78,7 +80,13 @@ class DevLogger {
   bool _errorHandlersAttached = false;
 
   /// FlutterError.onError と PlatformDispatcher.onError をフックして、
-  /// アプリ内で発生する全例外を DevLogger.error として捕捉する。
+  /// アプリ内で発生する全例外を以下に流す:
+  ///   * `DevLogger.error` (ログ)
+  ///   * `IncidentTracker.capture` (スクショ + UI snapshot + state + 直近ログを
+  ///     まとめて凍結保存。`GET /incidents` で参照可能)
+  ///
+  /// `captureIncidents=false` の時は `IncidentTracker` への投入は行わない
+  /// (DevLogger だけ動く)。
   ///
   /// main.dart で `runApp(...)` の前に 1 度だけ呼ぶ:
   /// ```dart
@@ -88,7 +96,10 @@ class DevLogger {
   ///   runApp(KumaRoot(child: MyApp()));
   /// }
   /// ```
-  void attachErrorHandlers({bool presentToFlutterError = true}) {
+  void attachErrorHandlers({
+    bool presentToFlutterError = true,
+    bool captureIncidents = true,
+  }) {
     if (_errorHandlersAttached) return;
     _errorHandlersAttached = true;
 
@@ -101,7 +112,14 @@ class DevLogger {
         stackTrace: details.stack,
         tag: 'FlutterError',
       );
-      // デバッグ表示も維持
+      if (captureIncidents) {
+        // capture は async だが unawaited (この後の throw を遅らせない)
+        unawaited(IncidentTracker.instance.capture(
+          error: details.exceptionAsString(),
+          stackTrace: details.stack?.toString(),
+          tag: 'FlutterError',
+        ));
+      }
       if (presentToFlutterError) {
         if (prevFlutterOnError != null) {
           prevFlutterOnError(details);
@@ -120,14 +138,44 @@ class DevLogger {
         stackTrace: st,
         tag: 'UncaughtError',
       );
+      if (captureIncidents) {
+        unawaited(IncidentTracker.instance.capture(
+          error: e.toString(),
+          stackTrace: st.toString(),
+          tag: 'UncaughtError',
+        ));
+      }
       if (prevPlatformOnError != null) {
         return prevPlatformOnError(e, st);
       }
       return true;
     };
 
-    info('🛡 attached FlutterError.onError + PlatformDispatcher.onError',
-        tag: 'DevLogger');
+    info(
+      '🛡 attached FlutterError.onError + PlatformDispatcher.onError'
+      '${captureIncidents ? ' (+IncidentTracker)' : ''}',
+      tag: 'DevLogger',
+    );
+  }
+
+  /// 任意のエラーを Incident として手動記録するヘルパー。
+  /// try-catch ブロックの catch 句から呼ぶ:
+  /// ```dart
+  /// try { ... } catch (e, st) {
+  ///   await DevLogger.instance.reportIncident('payment-flow', e, st);
+  /// }
+  /// ```
+  Future<Incident> reportIncident(
+    String tag,
+    Object error,
+    StackTrace? stackTrace,
+  ) {
+    this.error('$tag: $error', error: error, stackTrace: stackTrace, tag: tag);
+    return IncidentTracker.instance.capture(
+      error: error.toString(),
+      stackTrace: stackTrace?.toString(),
+      tag: tag,
+    );
   }
 }
 

@@ -11,10 +11,14 @@
 library flutter_claude_dev;
 
 export 'src/action_registry.dart';
+export 'src/annotation_store.dart';
+export 'src/baseline_store.dart';
 export 'src/dev_inspector.dart';
 export 'src/dev_logger.dart';
 export 'src/dev_server.dart';
 export 'src/kuma_interactive.dart';
 export 'src/gesture_simulator.dart';
+export 'src/incident_tracker.dart';
 export 'src/screenshotter.dart';
 export 'src/state_observer.dart';
+export 'src/text_input_helper.dart';

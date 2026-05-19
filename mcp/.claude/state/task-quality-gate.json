@@ -13,5 +13,10 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T09:47:41Z"
+  },
+  "v0.7-D: restart-app API": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T10:11:28Z"
   }
 }
