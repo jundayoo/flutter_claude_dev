@@ -64,9 +64,29 @@ async def list_tools() -> list[Tool]:
             name="snapshot",
             description=(
                 "Get a flat list of all visible UI elements with bounds, text, and types. "
-                "Lightweight summary for the AI to understand the current screen."
+                "Lightweight summary for the AI to understand the current screen. "
+                "Returns: { screen, route, screenSize, elementCount, elements: "
+                "[{type, text?, bounds:[x,y,w,h], ...}], registeredActions: [...] }"
             ),
             inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="tree",
+            description=(
+                "Get the full Widget tree (hierarchical, with all properties). "
+                "Heavier than snapshot but shows parent-child relationships. "
+                "Use for debugging layout / render issues."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "depth": {
+                        "type": "integer",
+                        "description": "Max recursion depth (default 32)",
+                        "default": 32,
+                    },
+                },
+            },
         ),
         Tool(
             name="state",
@@ -159,9 +179,15 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="scenario",
             description=(
-                "Run a sequence of actions in order. "
-                "Each step is either {id, params?} or {wait: <milliseconds>}. "
-                "Returns the result of each step."
+                "Run a sequence of steps in order. Each step shape:\n"
+                "  {id: 'action-id', params?: {...}}    invoke registered action\n"
+                "  {wait: 1500}                         sleep ms\n"
+                "  {gesture: {type:'tap', x, y}}        send a gesture\n"
+                "  {gesture: {type:'swipe', fromX,fromY,toX,toY, durationMs?}}\n"
+                "  {snapshot: true}                     embed current UI snapshot\n"
+                "  {state: true}                        embed Provider state\n"
+                "  {logs: true, n?: 20}                 embed recent logs\n"
+                "Useful for multi-step UI tests in a single call."
             ),
             inputSchema={
                 "type": "object",
@@ -169,7 +195,6 @@ async def list_tools() -> list[Tool]:
                     "steps": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "Array of {id,params?} or {wait:ms}",
                     },
                 },
                 "required": ["steps"],
@@ -269,6 +294,11 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
 
             if name == "list_actions":
                 r = await _http(client, "GET", "/actions")
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "tree":
+                depth = arguments.get("depth", 32)
+                r = await _http(client, "GET", f"/tree?depth={depth}")
                 return [TextContent(type="text", text=r.text)]
 
             if name == "tap":
