@@ -8,5 +8,10 @@
     "failure_count": 0,
     "last_action": "reset",
     "updated_at": "2026-05-19T06:36:54Z"
+  },
+  "v0.5: MCP に hot_reload tool 追加": {
+    "failure_count": 0,
+    "last_action": "reset",
+    "updated_at": "2026-05-19T09:47:41Z"
   }
 }

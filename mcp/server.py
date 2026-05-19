@@ -17,10 +17,13 @@ import asyncio
 import base64
 import json
 import os
+import subprocess
 import sys
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+import websockets
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
@@ -177,7 +180,58 @@ async def list_tools() -> list[Tool]:
             description="Check that the DevServer is reachable and responsive.",
             inputSchema={"type": "object", "properties": {}},
         ),
+        Tool(
+            name="hot_reload",
+            description=(
+                "Trigger Flutter hot reload via the Dart VM Service. "
+                "Re-runs main() preserving app state. Useful after editing "
+                "Dart source files. Requires the app to be running in debug mode."
+            ),
+            inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="gesture",
+            description=(
+                "Send a touch gesture at logical coordinates. "
+                "type=tap|double_tap|long_press|swipe|drag."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "enum": ["tap", "double_tap", "long_press", "swipe", "drag"],
+                    },
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "fromX": {"type": "number"},
+                    "fromY": {"type": "number"},
+                    "toX": {"type": "number"},
+                    "toY": {"type": "number"},
+                    "durationMs": {"type": "integer"},
+                    "holdMs": {"type": "integer"},
+                    "steps": {"type": "integer"},
+                },
+                "required": ["type"],
+            },
+        ),
     ]
+
+
+async def _vm_call(ws, rpc_id, method, params=None):
+    msg = {"jsonrpc": "2.0", "id": rpc_id, "method": method}
+    if params:
+        msg["params"] = params
+    await ws.send(json.dumps(msg))
+    # 該当 id のレスポンスが返るまで他のイベントは捨てる
+    while True:
+        raw = await ws.recv()
+        try:
+            resp = json.loads(raw)
+        except Exception:
+            continue
+        if resp.get("id") == rpc_id:
+            return resp
 
 
 # ---------- Tools 実装 ----------
@@ -263,6 +317,66 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
             if name == "health":
                 r = await _http(client, "GET", "/health")
                 return [TextContent(type="text", text=r.text)]
+
+            if name == "gesture":
+                payload = {k: v for k, v in arguments.items() if v is not None}
+                r = await _http(client, "POST", "/gesture", json=payload)
+                return [TextContent(type="text", text=r.text)]
+
+            if name == "hot_reload":
+                # 1. DevServer から VM Service URL を取得
+                r = await _http(client, "GET", "/vm-service")
+                info = r.json()
+                ws_uri = info.get("wsUri")
+                if not ws_uri:
+                    return [TextContent(
+                        type="text",
+                        text="VM Service URL unavailable (release build?)",
+                    )]
+
+                # 2. VM Service ポートは実機内部なので adb forward する
+                parsed = urlparse(ws_uri)
+                vm_port = parsed.port
+                if vm_port:
+                    try:
+                        subprocess.run(
+                            ["adb", "forward", f"tcp:{vm_port}", f"tcp:{vm_port}"],
+                            timeout=5, capture_output=True,
+                        )
+                    except Exception as e:
+                        return [TextContent(
+                            type="text",
+                            text=f"adb forward failed for VM port {vm_port}: {e}",
+                        )]
+
+                # 3. VM Service に WS 接続して reloadSources
+                async with websockets.connect(ws_uri) as ws:
+                    vm = await _vm_call(ws, 1, "getVM")
+                    isolates = vm.get("result", {}).get("isolates", [])
+                    if not isolates:
+                        return [TextContent(type="text", text="No isolates found")]
+                    results = []
+                    for i, iso in enumerate(isolates):
+                        resp = await _vm_call(
+                            ws,
+                            10 + i,
+                            "reloadSources",
+                            {"isolateId": iso["id"]},
+                        )
+                        ok = resp.get("result", {}).get("success", False)
+                        results.append({
+                            "isolate": iso.get("name"),
+                            "success": ok,
+                            "result": resp.get("result"),
+                            "error": resp.get("error"),
+                        })
+                return [TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {"ok": all(r["success"] for r in results), "isolates": results},
+                        ensure_ascii=False, indent=2,
+                    ),
+                )]
 
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
         except httpx.ConnectError as e:
