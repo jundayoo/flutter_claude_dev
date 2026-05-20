@@ -223,6 +223,65 @@ const dashboardHtml = r'''
   .log.error { color: var(--err); }
   .log .ts { color: var(--muted); margin-right: 6px; font-size: 10px; }
   .log .tag { color: var(--info); margin-right: 6px; }
+  /* インシデント */
+  #incidents {
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 11px;
+  }
+  .incident {
+    border: 1px solid var(--err);
+    border-radius: 4px;
+    margin-bottom: 6px;
+    overflow: hidden;
+  }
+  .incident-head {
+    padding: 6px 8px;
+    background: rgba(231, 76, 60, 0.08);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .incident-head:hover { background: rgba(231, 76, 60, 0.15); }
+  .incident-head .id { color: var(--muted); font-size: 10px; }
+  .incident-head .tag { color: var(--warn); font-size: 10px; }
+  .incident-head .msg {
+    flex: 1;
+    color: var(--err);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .incident-detail {
+    padding: 8px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    display: none;
+    max-height: 360px;
+    overflow-y: auto;
+  }
+  .incident.open .incident-detail { display: block; }
+  .incident-detail pre {
+    margin: 0;
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--muted);
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .incident-detail .sect-title {
+    color: var(--accent);
+    font-weight: bold;
+    margin: 6px 0 4px;
+    font-size: 10px;
+    text-transform: uppercase;
+  }
+  .incident-detail .shot {
+    max-width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    margin-bottom: 4px;
+  }
   /* スクショ更新レート */
   .tabs { display: flex; gap: 4px; margin-top: 8px; }
   .tab {
@@ -345,7 +404,13 @@ const dashboardHtml = r'''
   <div class="col">
     <h2>🎯 actions <span style="color:var(--muted)" id="act-info"></span></h2>
     <div class="actions" id="actions"></div>
-    <h2 style="margin-top:16px">📋 logs (live)</h2>
+    <h2 style="margin-top:16px">
+      🚨 incidents
+      <span style="color:var(--muted)" id="inc-info"></span>
+      <button id="inc-clear" style="margin-left:8px;font-size:10px;padding:2px 6px;background:var(--panel);color:var(--muted);border:1px solid var(--border);border-radius:3px;cursor:pointer">clear</button>
+    </h2>
+    <div id="incidents"></div>
+    <h2 style="margin-top:16px">📋 logs (recent + live)</h2>
     <div id="logs"></div>
   </div>
 
@@ -706,6 +771,122 @@ $('#ann-clear').addEventListener('click', async () => {
   refreshAnnotations();
 });
 
+// --------- インシデント (v1.4.3) ---------
+async function refreshIncidents() {
+  try {
+    const r = await fetch('/incidents', { cache: 'no-store' });
+    const data = await r.json();
+    const list = data.incidents || [];
+    $('#inc-info').textContent =
+      list.length === 0 ? '(none)' : list.length + ' captured';
+    const cont = $('#incidents');
+    // 既に展開済みの id を維持
+    const openIds = new Set();
+    cont.querySelectorAll('.incident.open').forEach(el =>
+      openIds.add(el.dataset.id));
+    cont.innerHTML = '';
+    if (list.length === 0) return;
+    // 新しい順
+    list.sort((a, b) => (b.id||0) - (a.id||0));
+    for (const i of list) {
+      const div = document.createElement('div');
+      div.className = 'incident' + (openIds.has(String(i.id)) ? ' open' : '');
+      div.dataset.id = i.id;
+      const t = (i.time||'').slice(11, 19);
+      const tag = i.tag || '?';
+      const msg = (i.error||'(no message)').split('\n')[0];
+      div.innerHTML =
+        '<div class="incident-head">' +
+          '<span class="id">#' + i.id + ' ' + t + '</span>' +
+          '<span class="tag">[' + escapeHtml(tag) + ']</span>' +
+          '<span class="msg">' + escapeHtml(msg) + '</span>' +
+        '</div>' +
+        '<div class="incident-detail" data-loaded="0"></div>';
+      cont.appendChild(div);
+      div.querySelector('.incident-head').addEventListener('click', async () => {
+        const isOpen = div.classList.toggle('open');
+        const detail = div.querySelector('.incident-detail');
+        if (isOpen && detail.dataset.loaded !== '1') {
+          detail.dataset.loaded = '1';
+          detail.innerHTML = '<pre>loading...</pre>';
+          try {
+            const dr = await fetch('/incidents/' + i.id, { cache: 'no-store' });
+            const d = await dr.json();
+            renderIncidentDetail(detail, i.id, d);
+          } catch (e) {
+            detail.innerHTML = '<pre>error: ' + escapeHtml(e.message) + '</pre>';
+          }
+        }
+      });
+    }
+  } catch (e) {
+    $('#inc-info').textContent = 'error: ' + e.message;
+  }
+}
+
+function renderIncidentDetail(el, id, d) {
+  let html = '';
+  // スクショ
+  html += '<img class="shot" src="/incidents/' + id + '/screenshot?t=' + Date.now() + '" onerror="this.style.display=\'none\'">';
+  // エラー
+  if (d.error) {
+    html += '<div class="sect-title">error</div><pre>' + escapeHtml(d.error) + '</pre>';
+  }
+  if (d.stackTrace) {
+    html += '<div class="sect-title">stack</div><pre>' + escapeHtml(d.stackTrace) + '</pre>';
+  }
+  // snapshot
+  if (d.snapshot) {
+    const sn = d.snapshot;
+    html += '<div class="sect-title">snapshot</div>';
+    html += '<pre>screen=' + escapeHtml(sn.screen || '?') +
+            ' / elements=' + (sn.elementCount || 0) +
+            ' / actions=' + ((sn.registeredActions||[]).length) + '</pre>';
+  }
+  // 直近ログ
+  if (d.logs && d.logs.length) {
+    html += '<div class="sect-title">recent logs (' + d.logs.length + ')</div>';
+    html += '<pre>' + d.logs.slice(-30).map(l =>
+      (l.time||'').slice(11,19) + ' [' + (l.level||'') + '] ' +
+      (l.tag ? '[' + l.tag + '] ' : '') + (l.message||'')
+    ).map(escapeHtml).join('\n') + '</pre>';
+  }
+  // state
+  if (d.state && Object.keys(d.state).length) {
+    html += '<div class="sect-title">state</div><pre>' +
+      escapeHtml(JSON.stringify(d.state, null, 2)) + '</pre>';
+  }
+  el.innerHTML = html;
+}
+
+$('#inc-clear').addEventListener('click', async () => {
+  if (!confirm('全 incident を消去しますか？')) return;
+  try {
+    await fetch('/incidents/clear', { method: 'POST' });
+  } catch (_) {}
+  refreshIncidents();
+});
+
+// --------- 過去ログ初期読み込み (v1.4.3) ---------
+async function loadInitialLogs() {
+  try {
+    const r = await fetch('/logs?last=200', { cache: 'no-store' });
+    const data = await r.json();
+    const logs = data.logs || [];
+    // 古い順に並べ替え (WebSocket と同じく prepend で新しいのが上に来るように)
+    for (const e of logs) {
+      const div = document.createElement('div');
+      div.className = 'log ' + (e.level || 'info');
+      const t = (e.time||'').slice(11, 19);
+      div.innerHTML =
+        '<span class="ts">' + t + '</span>' +
+        (e.tag ? '<span class="tag">[' + escapeHtml(e.tag) + ']</span>' : '') +
+        escapeHtml(e.message || '');
+      $('#logs').appendChild(div);
+    }
+  } catch (_) {}
+}
+
 // --------- WebSocket でログ stream ---------
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -742,10 +923,13 @@ setShotRate(500);
 refreshSnapshot();
 refreshActions();
 refreshAnnotations();
+refreshIncidents();
+loadInitialLogs();
 connectWS();
 setInterval(refreshSnapshot, 1500);
 setInterval(refreshActions, 3000);
 setInterval(refreshAnnotations, 2000);
+setInterval(refreshIncidents, 3000);
 </script>
 </body>
 </html>

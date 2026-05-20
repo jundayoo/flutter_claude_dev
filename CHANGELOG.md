@@ -2,6 +2,36 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.3 — Dashboard に Incidents セクション + 過去ログ初期表示
+
+「アプリがクラッシュするのにダッシュボードログにエラーが出ない」
+報告の構造解消。
+
+### 背景
+ダッシュボードに incident 表示 UI が完全に欠落していた。
+- ログは WebSocket `/ws/logs` の **live のみ** = 開く前のエラーは見えない
+- IncidentTracker (v0.7) の凍結 snapshot は `/incidents` で取れるが
+  ダッシュボードからは表示されない
+
+### Added (dashboard_html)
+- 🚨 **Incidents セクション** (右カラム、actions と logs の間)
+  - 3 秒間隔で `/incidents` を polling
+  - 一覧は新しい順、各行に `#id` / 時刻 / `[tag]` / error 1 行目
+  - 行クリックで詳細展開 (アコーディオン):
+    - 凍結時スクショ (`/incidents/{id}/screenshot`)
+    - error / stackTrace
+    - snapshot 概要 (screen, element数, action数)
+    - 直近 30 件のログ (時刻 + level + tag + message)
+    - state dump (JSON)
+  - `clear` ボタンで `/incidents/clear` POST
+- 📋 logs セクションを **"live" → "recent + live"** に変更:
+  - 初期ロードで `/logs?last=200` を fetch して過去ログを表示
+  - その後 WebSocket で live push
+
+### Why it matters
+- クラッシュ → ダッシュボード開く → 何が起きたか視覚的に即把握可能 (スクショ付き)
+- 過去のエラーログも初回でロードされるので「いつクラッシュしたか」が見える
+
 ## 1.4.2 — session_briefing 自動 port 探索 + アプリ名照合
 
 複数アプリ (yurukone / commandcraft 等) を並行開発する時の
