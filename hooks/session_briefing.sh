@@ -31,37 +31,86 @@
 #   }
 #
 # 環境変数:
-#   FLUTTER_CLAUDE_DEV_PORT  - DevServer のポート (default 8765)
-#   FLUTTER_CLAUDE_DEV_SKIP  - 1 にすると briefing をスキップ
+#   FLUTTER_CLAUDE_DEV_PORT     - DevServer のポート (default なし: 自動探索)
+#                                 明示すると探索をスキップして固定ポート使用
+#   FLUTTER_CLAUDE_DEV_PORT_MIN - 自動探索の下限 (default 8765)
+#   FLUTTER_CLAUDE_DEV_PORT_MAX - 自動探索の上限 (default 8775)
+#   FLUTTER_CLAUDE_DEV_SKIP     - 1 にすると briefing 自体をスキップ
+#
+# v1.4.2 で「自動 port 探索 + アプリ名照合」を導入。
+# cwd の pubspec.yaml から `name:` を取り、port range を scan、
+# /health の `app` フィールドが一致した port を採用する。
+# これにより複数アプリが並行で動いていても各 Claude セッションが
+# 「自分のアプリ」の DevServer に正しく繋がる。
 #
 
-set +e  # エラーで止まらない
+set +e
 
-# Skip if requested
 if [ "${FLUTTER_CLAUDE_DEV_SKIP:-0}" = "1" ]; then
   exit 0
 fi
 
-PORT="${FLUTTER_CLAUDE_DEV_PORT:-8765}"
-BASE="http://127.0.0.1:$PORT"
-
-# adb forward (best effort, no error if device absent)
-if command -v adb >/dev/null 2>&1; then
-  adb forward "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 || true
+# pubspec.yaml の name を抽出 (Flutter プロジェクト外なら silent skip)
+APP_NAME=""
+if [ -f "pubspec.yaml" ]; then
+  APP_NAME=$(awk '/^name:[[:space:]]/ { sub(/^name:[[:space:]]+/, ""); gsub(/[[:space:]"\47]/, ""); print; exit }' pubspec.yaml 2>/dev/null)
 fi
 
-# Quick health probe with short timeout
-if ! curl -sf -m 1 "$BASE/health" >/dev/null 2>&1; then
-  # DevServer not reachable. Silent (likely the app isn't running yet)
-  exit 0
+PORT_MIN="${FLUTTER_CLAUDE_DEV_PORT_MIN:-8765}"
+PORT_MAX="${FLUTTER_CLAUDE_DEV_PORT_MAX:-8775}"
+
+# 1. 明示 port があればそれを使う (探索スキップ)
+# 2. なければ pubspec の name と /health.app が一致する port を探索
+# 3. それでも見つからなければ silent skip
+FOUND_PORT=""
+
+if [ -n "$FLUTTER_CLAUDE_DEV_PORT" ]; then
+  FOUND_PORT="$FLUTTER_CLAUDE_DEV_PORT"
+  if command -v adb >/dev/null 2>&1; then
+    adb forward "tcp:$FOUND_PORT" "tcp:$FOUND_PORT" >/dev/null 2>&1 || true
+  fi
+  if ! curl -sf -m 1 "http://127.0.0.1:$FOUND_PORT/health" >/dev/null 2>&1; then
+    exit 0
+  fi
+else
+  # adb forward は range 全部 best-effort で貼る (デバイス側 port が複数立ってる場合に備え)
+  if command -v adb >/dev/null 2>&1; then
+    for p in $(seq "$PORT_MIN" "$PORT_MAX"); do
+      adb forward "tcp:$p" "tcp:$p" >/dev/null 2>&1 || true
+    done
+  fi
+
+  for p in $(seq "$PORT_MIN" "$PORT_MAX"); do
+    HEALTH=$(curl -sf -m 1 "http://127.0.0.1:$p/health" 2>/dev/null)
+    if [ -z "$HEALTH" ]; then
+      continue
+    fi
+    # アプリ名照合 (pubspec.yaml が読めて name 取れる時のみ)
+    if [ -n "$APP_NAME" ]; then
+      MATCH=$(printf '%s' "$HEALTH" | APP="$APP_NAME" python3 -c "import sys,json,os; d=json.load(sys.stdin); print('1' if d.get('app')==os.environ['APP'] else '')" 2>/dev/null)
+      if [ "$MATCH" = "1" ]; then
+        FOUND_PORT="$p"
+        break
+      fi
+    else
+      # pubspec が無い → 最初に応答した port を採用 (debug 用)
+      FOUND_PORT="$p"
+      break
+    fi
+  done
+
+  if [ -z "$FOUND_PORT" ]; then
+    exit 0
+  fi
 fi
+
+BASE="http://127.0.0.1:$FOUND_PORT"
 
 REC=$(curl -sf -m 3 "$BASE/recommend_next" 2>/dev/null || echo '{}')
 ANN=$(curl -sf -m 3 "$BASE/annotations" 2>/dev/null || echo '{}')
 INC=$(curl -sf -m 3 "$BASE/incidents" 2>/dev/null || echo '{}')
 
-# Python3 で整形 (jq に依存しない)
-REC="$REC" ANN="$ANN" INC="$INC" python3 - <<'PY' || exit 0
+REC="$REC" ANN="$ANN" INC="$INC" PORT="$FOUND_PORT" APP="$APP_NAME" python3 - <<'PY' || exit 0
 import json
 import os
 import sys
@@ -78,20 +127,21 @@ def safe_load(env_key):
 rec = safe_load("REC")
 ann = safe_load("ANN")
 inc = safe_load("INC")
+port = os.environ.get("PORT", "")
+app = os.environ.get("APP", "")
 
 top = rec.get("top3", []) or []
 ann_count = ann.get("count", 0) or 0
 inc_count = inc.get("count", 0) or 0
 
-# 高優先 = annotation / incident / top3 が high か medium
 high_or_med = [s for s in top if s.get("priority") in ("high", "medium")]
 
-# 完全に健全なら sai sou silent
 if ann_count == 0 and inc_count == 0 and not high_or_med:
     sys.exit(0)
 
-# briefing 出力
 print("## 🧠 flutter_claude_dev — Session briefing")
+print()
+print(f"_DevServer: `{app or '?'}` @ http://127.0.0.1:{port}/_")
 print()
 if ann_count > 0:
     print(

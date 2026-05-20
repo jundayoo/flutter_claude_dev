@@ -2,6 +2,31 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.2 — session_briefing 自動 port 探索 + アプリ名照合
+
+複数アプリ (yurukone / commandcraft 等) を並行開発する時の
+「port 衝突」「ユーザーが port を覚えて env var に書く」運用問題を構造解消。
+
+### 変更点
+- `hooks/session_briefing.sh` を「app 名ベース自動探索」に書き換え
+  - cwd の `pubspec.yaml` から `name:` を抽出
+  - port range `8765..8775` (env で可変) を /health で scan
+  - レスポンスの `app` フィールドが pubspec name と一致した port を採用
+  - `adb forward` も該当 port で自動で貼る
+- `FLUTTER_CLAUDE_DEV_PORT` を明示すると探索スキップ (固定 port)
+- 新 env var: `FLUTTER_CLAUDE_DEV_PORT_MIN` / `FLUTTER_CLAUDE_DEV_PORT_MAX`
+- briefing 出力に「どの app のどの port を見たか」を 1 行追記
+
+### 効果
+- アプリ側 main.dart で port を明示する必要が消える (DevServer の自動 fallback と組合せ動作)
+- `.claude/settings.json` の env var も基本不要 (v1.3 で書いた env-var-渡し snippet が不要に)
+- ユーザーが port を意識しなくていい
+
+### Migration
+既存の `.claude/settings.json` に `FLUTTER_CLAUDE_DEV_PORT=8766` を書いていた場合、
+**消してよい** (探索の方が正しい port に辿り着く)。明示が必要なケースは「port 範囲外で
+固定したい」「探索コストを省きたい」だけ。
+
 ## 1.4.1 — KumaAction press feedback animation
 
 yurukone セッションで「KumaAction 化したらタップ時の縮みアニメ

@@ -44,8 +44,24 @@ Claude Code の SessionStart hook として使う shell スクリプト群。
 
 | 変数 | デフォルト | 用途 |
 |------|-----------|------|
-| `FLUTTER_CLAUDE_DEV_PORT` | 8765 | DevServer ポート |
+| `FLUTTER_CLAUDE_DEV_PORT` | (自動探索) | 明示するとその port 固定で使用、探索スキップ |
+| `FLUTTER_CLAUDE_DEV_PORT_MIN` | 8765 | 自動探索の下限 (v1.4.2+) |
+| `FLUTTER_CLAUDE_DEV_PORT_MAX` | 8775 | 自動探索の上限 (v1.4.2+) |
 | `FLUTTER_CLAUDE_DEV_SKIP` | 0 | `1` にすると briefing 完全 skip |
+
+### 自動 port 探索 (v1.4.2+)
+
+複数アプリが並行で動いていても各セッションが「自分のアプリ」の DevServer に
+正しく繋がるよう、以下の手順で port を決定する:
+
+1. cwd の `pubspec.yaml` から `name:` を読む
+2. `8765..8775` の各 port に `GET /health` を投げる
+3. レスポンスの `app` フィールドが pubspec の `name` と一致した port を採用
+4. `adb forward tcp:$PORT tcp:$PORT` をその port で自動で貼る
+
+pubspec が無い場所では silent skip。port 衝突時のフォールバック (DevServer が
+8765 → 8766 → 8767... と +1 して握る挙動) と組み合わさって、ユーザーは port を
+意識しなくてよくなる。
 
 ### 出力例
 
