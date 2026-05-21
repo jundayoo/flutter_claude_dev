@@ -15,6 +15,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'action_registry.dart';
 import 'annotation_store.dart';
+import 'overlay_bridge.dart';
 import 'baseline_store.dart';
 import 'dashboard_html.dart';
 import 'dev_inspector.dart';
@@ -44,7 +45,7 @@ class DevServer {
   String appVersion = '0.0.0';
 
   /// パッケージ自身のバージョン (CHANGELOG と同期させる)
-  static const String packageVersion = '1.4.6';
+  static const String packageVersion = '1.5.0';
 
   /// `POST /restart-app` から呼ばれるアプリ側コールバック。
   ///
@@ -998,6 +999,67 @@ class DevServer {
             error: e, stackTrace: st, tag: 'DevServer');
         return _error(500, e.toString());
       }
+    });
+
+    // ---- Cross-engine bridge (v1.5) ----
+    // 同一アプリ内の別 FlutterEngine (例: フローティングオーバーレイ) との
+    // 双方向通信。`KumaOverlayBridge` がこの endpoint を叩く。
+    // POST /bridge/<channel>     1-shot request → response
+    // WS   /bridge/<channel>/ws  publish() された event を stream
+    router.post('/bridge/<channel>', (shelf.Request req, String channel) async {
+      final body = await req.readAsString();
+      dynamic payload;
+      try {
+        if (body.isNotEmpty) {
+          final data = jsonDecode(body) as Map<String, dynamic>;
+          payload = data['payload'];
+        }
+      } catch (e) {
+        return _error(400, 'Invalid JSON: $e');
+      }
+      try {
+        final result = await KumaOverlayBridge.instance
+            .handleIncomingRequest(channel, payload);
+        return _json({'ok': true, 'result': result});
+      } catch (e, st) {
+        DevLogger.instance.error(
+          'bridge handler failed: $channel',
+          error: e,
+          stackTrace: st,
+          tag: 'OverlayBridge',
+        );
+        return shelf.Response(
+          500,
+          body: jsonEncode({'ok': false, 'error': e.toString()}),
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+        );
+      }
+    });
+
+    router.get('/bridge/<channel>/ws',
+        (shelf.Request req, String channel) {
+      final handler = webSocketHandler((WebSocketChannel ch, _) {
+        DevLogger.instance.info(
+          'bridge WS subscriber connected: $channel',
+          tag: 'OverlayBridge',
+        );
+        final s = KumaOverlayBridge.instance.getOrCreatePublishStream(channel);
+        final sub = s.stream.listen((event) {
+          try {
+            ch.sink.add(jsonEncode(event));
+          } catch (_) {}
+        });
+        ch.stream.listen((_) {}, onDone: () {
+          sub.cancel();
+          DevLogger.instance.info(
+            'bridge WS subscriber disconnected: $channel',
+            tag: 'OverlayBridge',
+          );
+        }, onError: (_) {
+          sub.cancel();
+        });
+      });
+      return handler(req);
     });
 
     // ---- WebSocket: ログ realtime stream (v0.5) ----

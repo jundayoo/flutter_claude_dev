@@ -136,6 +136,49 @@ scenario:
 6. 完了したら delete_annotation {id: 0} で消す
 ```
 
+### D-bridge. 「オーバーレイ → メイン engine にイベント送りたい (state 共有)」 ★v1.5★
+
+`flutter_overlay_window` 0.5.0 の `shareData` / `overlayListener` は
+overlay→main 方向が構造バグで死んでる (overlay engine の onAttachedToEngine が
+WindowSetup.messenger を上書きしてループバック)。
+
+これを回避するため **`KumaOverlayBridge`** を使う。両 engine がそれぞれ
+立てる DevServer を仲介役に HTTP/WebSocket で通信する。flutter_overlay_window
+の bridge には依存しない。
+
+**メイン engine (port 8765) でハンドラ登録:**
+```dart
+KumaOverlayBridge.instance.listen('overlay-to-main', (payload) async {
+  final cmd = payload['cmd'] as String;
+  await ServerCubit.instance.sendCommand(cmd);
+  return {'ok': true};
+});
+```
+
+**オーバーレイ engine (port 8767) から send:**
+```dart
+final result = await KumaOverlayBridge.instance.send(
+  targetPort: 8765,
+  channel: 'overlay-to-main',
+  payload: {'cmd': 'fly'},
+);
+```
+
+**継続イベント (overlay の bubble 座標を main にストリーム):**
+```dart
+// overlay 側
+KumaOverlayBridge.instance.publish('bubble-pos', {'x': 100, 'y': 200});
+
+// main 側
+KumaOverlayBridge.instance.subscribe(
+  targetPort: 8767, channel: 'bubble-pos',
+).listen((event) => ...);
+```
+
+副次効果: 全ての bridge 通信は DevLogger に乗るので、`curl /logs?last=50`
+で「何が来た / 何を送った」が両 engine で完全に追える。
+flutter_overlay_window の bridge と違って **デバッグが激ラク**。
+
 ### D-overlay. 「フローティング / オーバーレイアプリの中身を見たい」
 
 `flutter_overlay_window` 等は **別の FlutterEngine** で描画される。

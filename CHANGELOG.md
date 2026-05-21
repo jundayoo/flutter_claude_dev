@@ -2,6 +2,55 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.5.0 — `KumaOverlayBridge`: cross-engine messaging
+
+CommandCRAFT で報告された **flutter_overlay_window 0.5.0 の overlay→main
+bridge 完全死亡バグ**を構造回避する。両 engine が立てる DevServer を仲介役
+にして、HTTP/WebSocket で双方向メッセージング。flutter_overlay_window の
+shareData/overlayListener には一切依存しない。
+
+### Added
+- **`KumaOverlayBridge`** クラス (new):
+  - `listen(channel, handler)` — 自 engine 側で request を受け付ける
+  - `unlisten(channel)` — handler 解除
+  - `send(targetPort, channel, payload)` — 別 engine に 1-shot request/response
+  - `publish(channel, payload)` — 自 engine 側で event を発火
+  - `subscribe(targetPort, channel)` — 別 engine の publish を Stream で受ける
+- **DevServer 新 endpoint**:
+  - `POST /bridge/<channel>` — handleIncomingRequest を呼ぶ
+  - `WebSocket /bridge/<channel>/ws` — publish stream を購読
+- 全 bridge 操作は DevLogger に乗るので `curl /logs?last=50` でデバッグ可能
+
+### Setup
+両 engine とも `FlutterClaudeDev.init(port: ...)` を呼んで DevServer を
+立てる前提 (v1.4.5 で multi-engine 構造は既に完成済み)。
+
+### Use case
+```dart
+// メイン engine (port 8765) でハンドラ登録
+KumaOverlayBridge.instance.listen('overlay-to-main', (p) async {
+  await ServerCubit.instance.sendCommand(p['cmd']);
+  return {'ok': true};
+});
+
+// オーバーレイ engine (port 8767) から呼ぶ
+await KumaOverlayBridge.instance.send(
+  targetPort: 8765,
+  channel: 'overlay-to-main',
+  payload: {'cmd': 'fly'},
+);
+```
+
+### Tests
+5 件追加 (handler 登録 / dispatch / unknown channel error / publish 配信 /
+no subscriber)、total 25 tests passing。
+
+### Why it matters
+- flutter_overlay_window のバグに依存しない安全な通信路
+- 両 engine の通信ログが全部 DevServer に出るので **デバッグが激ラク**
+- 副問題 D (別 engine のクラッシュ/ログが見えない) も「両 engine が独立 DevServer
+  を持つ」設計のおかげで自然に解消 (overlay 側で `curl 127.0.0.1:8767/logs` 可能)
+
 ## 1.4.6 — Dashboard に engine 切替セレクタ
 
 v1.4.5 で session_briefing は multi-engine 対応したが、Web Dashboard は

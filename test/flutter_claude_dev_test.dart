@@ -233,6 +233,8 @@ void main() {
     });
   });
 
+  _bridgeTests();
+
   group('StateObserverRegistry', () {
     tearDown(() => StateObserverRegistry.register(null));
 
@@ -273,4 +275,61 @@ class _FakeRoute<T> extends Route<T> {
   final bool fakeCurrent;
   @override
   bool get isCurrent => fakeCurrent;
+}
+
+// v1.5: KumaOverlayBridge tests (in-process handler / publish 配信)
+void _bridgeTests() {
+  group('KumaOverlayBridge', () {
+    setUp(() => KumaOverlayBridge.instance.resetForTesting());
+
+    test('listen + handleIncomingRequest dispatches to handler', () async {
+      KumaOverlayBridge.instance.listen('echo', (payload) async {
+        return {'received': payload};
+      });
+      final result = await KumaOverlayBridge.instance
+          .handleIncomingRequest('echo', {'hello': 'world'});
+      expect(result, {
+        'received': {'hello': 'world'}
+      });
+    });
+
+    test('handleIncomingRequest throws BridgeError for unknown channel', () {
+      expect(
+        () =>
+            KumaOverlayBridge.instance.handleIncomingRequest('nope', null),
+        throwsA(isA<BridgeError>()),
+      );
+    });
+
+    test('unlisten removes handler', () async {
+      KumaOverlayBridge.instance.listen('x', (_) async => 1);
+      expect(KumaOverlayBridge.instance.hasHandler('x'), isTrue);
+      KumaOverlayBridge.instance.unlisten('x');
+      expect(KumaOverlayBridge.instance.hasHandler('x'), isFalse);
+    });
+
+    test('publish + getOrCreatePublishStream broadcasts to subscribers',
+        () async {
+      final stream =
+          KumaOverlayBridge.instance.getOrCreatePublishStream('pos');
+      final received = <dynamic>[];
+      final sub = stream.stream.listen(received.add);
+      KumaOverlayBridge.instance.publish('pos', {'x': 1});
+      KumaOverlayBridge.instance.publish('pos', {'x': 2});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(received, [
+        {'x': 1},
+        {'x': 2}
+      ]);
+      await sub.cancel();
+    });
+
+    test('publish on channel with no subscribers does not throw', () {
+      // 誰も listen してなくても落ちないこと
+      expect(
+        () => KumaOverlayBridge.instance.publish('lonely', {'a': 1}),
+        returnsNormally,
+      );
+    });
+  });
 }

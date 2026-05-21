@@ -20,6 +20,7 @@ export 'src/dev_server.dart';
 export 'src/kuma_interactive.dart';
 export 'src/gesture_simulator.dart';
 export 'src/incident_tracker.dart';
+export 'src/overlay_bridge.dart';
 export 'src/screenshotter.dart';
 export 'src/state_observer.dart';
 export 'src/text_input_helper.dart';
