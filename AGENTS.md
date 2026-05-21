@@ -238,6 +238,63 @@ mcp call hot_reload
 | `hot_reload` で 1 engine しか reload しない | `hot_reload_all` (v1.6)、両 engine 同時 |
 | `/health` `/actions` `/incidents` を engine ごとに別 curl | `overlay_status` (v1.6)、1 コールで全部 |
 
+## IDE デバッガ接続 (overlay engine 含む) — v1.7
+
+普通の `flutter run` だと VS Code が自動 attach するのはメイン engine だけ。
+オーバーレイ engine 等の **追加 isolate** を IDE デバッガ (breakpoint /
+step / call stack) で見たい場合は:
+
+```
+mcp call flutter-claude-dev/devtools_urls
+```
+
+→ 各 engine 用の DevTools URL が返る:
+```json
+{
+  "engines": [
+    { "port": 8765, "app": "commandcraft",
+      "devtoolsUrl": "https://flutter-devtools.web.app/?uri=ws://..." },
+    { "port": 8767, "app": "commandcraft-overlay",
+      "devtoolsUrl": "https://flutter-devtools.web.app/?uri=ws://..." }
+  ]
+}
+```
+
+各 URL を Mac のブラウザで開けば、それぞれの engine に **Widget Inspector /
+Timeline / Memory / Logging / Network** タブが全部使える。adb forward も
+自動で貼られる。
+
+## ネイティブクラッシュ — v1.7
+
+Dart の `FlutterError.onError` は **Dart 越えのクラッシュは捕捉できない**。
+SIGSEGV / Java RuntimeException / OOM kill 等は `/incidents` に出ない。
+
+そういう時は:
+
+```
+mcp call flutter-claude-dev/native_incidents
+```
+
+→ `adb logcat -b crash` + main buffer から FATAL を抽出して block 化:
+
+```json
+{
+  "incidents": [
+    { "type": "java", "headline": "FATAL EXCEPTION: main",
+      "raw": "...AndroidRuntime: FATAL EXCEPTION...Caused by..." },
+    { "type": "native", "headline": "Fatal signal 11 (SIGSEGV)...",
+      "raw": "..." },
+    { "type": "tombstone", "headline": "*** *** *** *** ***",
+      "raw": "..." }
+  ]
+}
+```
+
+type の意味:
+- `java` — AndroidRuntime FATAL EXCEPTION (Java/Kotlin 側例外)
+- `native` — Fatal signal 11 等の C++ クラッシュ
+- `tombstone` — `/data/tombstones/` 同等の native crash full trace
+
 ## 困ったときの最終手段
 
 1. **`mcp call flutter-claude-dev/health`** — まず疎通確認

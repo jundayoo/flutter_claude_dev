@@ -327,6 +327,48 @@ async def list_tools() -> list[Tool]:
             },
         ),
         Tool(
+            name="devtools_urls",
+            description=(
+                "Return DevTools URLs (Flutter widget inspector / timeline / "
+                "memory / network) for **every live engine**. Each URL is "
+                "ready to open in a browser — clicking attaches DevTools to "
+                "that specific engine's VM Service.\n"
+                "USE WHEN: you want IDE-grade debugging on the overlay engine "
+                "(not just the main engine). Run `flutter run` first so VM "
+                "Service is up."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "port_min": {"type": "integer", "default": 8765},
+                    "port_max": {"type": "integer", "default": 8775},
+                },
+            },
+        ),
+        Tool(
+            name="native_incidents",
+            description=(
+                "Pull native crashes from `adb logcat -b crash` and Java "
+                "exceptions from main buffer. Catches what Dart's "
+                "FlutterError.onError CANNOT catch: native SIGSEGV / Java "
+                "RuntimeException / OOM kills.\n"
+                "USE WHEN: app crashed but /incidents is empty (= Dart didn't "
+                "see it). Returns parsed crash blocks with the FATAL line, "
+                "stack, and surrounding context."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "device": {"type": "string"},
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max crash blocks to return",
+                        "default": 10,
+                    },
+                },
+            },
+        ),
+        Tool(
             name="bridge_call",
             description=(
                 "Debug helper: send a payload to a KumaOverlayBridge channel "
@@ -1075,6 +1117,154 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
                     text=json.dumps({
                         "count": len(engines),
                         "engines": engines,
+                    }, ensure_ascii=False, indent=2),
+                )]
+
+            if name == "devtools_urls":
+                from urllib.parse import quote
+                port_min = arguments.get("port_min", 8765)
+                port_max = arguments.get("port_max", 8775)
+                engines = await _discover_engines(client, port_min, port_max)
+                if not engines:
+                    return [TextContent(
+                        type="text",
+                        text=f"No DevServers found in port range {port_min}-{port_max}",
+                    )]
+                async def fetch_vm(e):
+                    p = e["port"]
+                    try:
+                        r = await client.get(
+                            f"http://127.0.0.1:{p}/vm-service", timeout=2.0,
+                        )
+                        if r.status_code != 200:
+                            return {**e, "error": f"vm-service status {r.status_code}"}
+                        info = r.json()
+                        ws_uri = info.get("wsUri")
+                        if not ws_uri:
+                            return {**e, "error": "no wsUri"}
+                        # adb forward を自動で貼る
+                        parsed = urlparse(ws_uri)
+                        if parsed.port:
+                            try:
+                                subprocess.run(
+                                    ["adb", "forward",
+                                     f"tcp:{parsed.port}", f"tcp:{parsed.port}"],
+                                    timeout=3, capture_output=True,
+                                )
+                            except Exception:
+                                pass
+                        # DevTools の公式ホスト + encoded URI
+                        encoded = quote(ws_uri, safe="")
+                        devtools = f"https://flutter-devtools.web.app/?uri={encoded}"
+                        return {
+                            **e,
+                            "vmServiceUri": info.get("serverUri"),
+                            "wsUri": ws_uri,
+                            "devtoolsUrl": devtools,
+                        }
+                    except Exception as ex:
+                        return {**e, "error": str(ex)}
+                results = await asyncio.gather(*(fetch_vm(e) for e in engines))
+                return [TextContent(
+                    type="text",
+                    text=json.dumps({
+                        "count": len(results),
+                        "engines": results,
+                        "hint": (
+                            "Open `devtoolsUrl` in a browser for each engine you "
+                            "want to inspect. Each one connects to that engine's "
+                            "VM Service for full DevTools UI."
+                        ),
+                    }, ensure_ascii=False, indent=2),
+                )]
+
+            if name == "native_incidents":
+                device = arguments.get("device")
+                limit = arguments.get("limit", 10)
+                cmd = ["adb"]
+                if device:
+                    cmd += ["-s", device]
+                # crash buffer + main buffer から FATAL を拾う
+                cmd += [
+                    "logcat", "-d",
+                    "-b", "crash", "-b", "main",
+                    "AndroidRuntime:E", "DEBUG:E", "libc:F", "*:S",
+                ]
+                try:
+                    proc = subprocess.run(
+                        cmd, capture_output=True, timeout=15,
+                    )
+                except FileNotFoundError:
+                    return [TextContent(
+                        type="text",
+                        text="adb not on PATH. Install Android Platform-Tools.",
+                    )]
+                except subprocess.TimeoutExpired:
+                    return [TextContent(
+                        type="text",
+                        text="adb logcat timed out (>15s).",
+                    )]
+                if proc.returncode != 0:
+                    return [TextContent(
+                        type="text",
+                        text=f"adb logcat failed (rc={proc.returncode}): "
+                             f"{proc.stderr.decode(errors='replace')}",
+                    )]
+                text = proc.stdout.decode(errors="replace")
+                if not text.strip():
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps({
+                            "count": 0,
+                            "incidents": [],
+                            "hint": "No native crashes in logcat buffers.",
+                        }, ensure_ascii=False, indent=2),
+                    )]
+
+                # クラッシュ単位に分割: 「FATAL EXCEPTION」「Fatal signal」「*** ***」の前で切る
+                incidents: list[str] = []
+                current: list[str] = []
+                markers = ("FATAL EXCEPTION", "Fatal signal", "*** ***")
+                for line in text.splitlines():
+                    if any(m in line for m in markers):
+                        if current and any(m in "\n".join(current) for m in markers):
+                            incidents.append("\n".join(current))
+                        current = [line]
+                    else:
+                        current.append(line)
+                if current and any(m in "\n".join(current) for m in markers):
+                    incidents.append("\n".join(current))
+
+                # メタ情報を軽く抽出
+                def summarize(block: str) -> dict[str, Any]:
+                    summary: dict[str, Any] = {"raw": block}
+                    for line in block.splitlines()[:20]:
+                        if "FATAL EXCEPTION" in line:
+                            summary["type"] = "java"
+                            summary["headline"] = line.strip()
+                            break
+                        if "Fatal signal" in line:
+                            summary["type"] = "native"
+                            summary["headline"] = line.strip()
+                            break
+                        if "*** ***" in line:
+                            summary["type"] = "tombstone"
+                            summary["headline"] = line.strip()
+                            break
+                    return summary
+
+                incidents = incidents[-limit:]
+                summarized = [summarize(b) for b in incidents]
+                return [TextContent(
+                    type="text",
+                    text=json.dumps({
+                        "count": len(summarized),
+                        "incidents": summarized,
+                        "hint": (
+                            "type=native = SIGSEGV/SIGABRT etc. (C++/JNI). "
+                            "type=java = AndroidRuntime FATAL (Java exception). "
+                            "type=tombstone = native crash with tombstone."
+                        ),
                     }, ensure_ascii=False, indent=2),
                 )]
 

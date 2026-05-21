@@ -2,6 +2,46 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.7.0 — IDE デバッガ + ネイティブクラッシュ対応 (ラストピース)
+
+「普通の Flutter 並み」評価で残った最後 2 つの差分を埋める。
+
+### Added — MCP tools (2)
+
+**`devtools_urls`**
+- 全 engine の VM Service URI を取得
+- DevTools 公式 hosted UI (`flutter-devtools.web.app`) の attach URL に変換
+- VM Service port の adb forward を自動で貼る
+- 返値の `devtoolsUrl` をブラウザで開けば、その engine 専用の
+  **Widget Inspector / Timeline / Memory / Logging / Network** タブが全部使える
+- オーバーレイ engine 等の追加 isolate も普通の Flutter と同等の
+  デバッグ体験になる
+
+**`native_incidents`**
+- Dart の `FlutterError.onError` で捕捉できない **Dart 越えのクラッシュ** を取得
+- `adb logcat -d -b crash -b main` で AndroidRuntime:E / DEBUG:E / libc:F を pull
+- FATAL EXCEPTION / Fatal signal / `*** ***` を境界に block 分割
+- type 自動判定 (`java` / `native` / `tombstone`)
+- SIGSEGV / OOM kill / Java RuntimeException が `/incidents` に出ない時の
+  最終手段
+
+### AGENTS.md
+- 「IDE デバッガ接続」セクション追加 (devtools_urls 使い方)
+- 「ネイティブクラッシュ」セクション追加 (native_incidents 使い方)
+
+### 「普通の Flutter 並み」評価
+| 項目 | v1.6 | v1.7 |
+|------|------|------|
+| hot reload | ✅ | ✅ |
+| screenshot | ✅ | ✅ |
+| ログ / state | ✅ | ✅ |
+| Dart クラッシュ凍結 | ✅ | ✅ |
+| IDE debugger (overlay) | ⚠️ 手順面倒 | ✅ devtools_urls 1 コール |
+| ネイティブクラッシュ自動取得 | ❌ | ✅ native_incidents |
+
+これで「普通の Flutter 並み + α (multi-engine bridge / AI 操作 / 過去
+incident 凍結 / web Dashboard)」のラインに到達。
+
 ## 1.6.0 — Floating-overlay 開発環境フルセット
 
 フローティング表示アプリ (CommandCRAFT 等) の開発体験を構造的に底上げする
