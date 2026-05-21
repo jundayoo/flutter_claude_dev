@@ -2,6 +2,50 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.5 — 複数 DevServer 対応 (multi-engine briefing)
+
+フローティング / オーバーレイ系アプリは `flutter_overlay_window` 等で
+**別の FlutterEngine** を立てる。これまで session_briefing は 1 port
+1 engine しか見ていなかったため、オーバーレイ側の状態は briefing 不可だった。
+
+### Changed (hooks/session_briefing.sh)
+- port range の scan で「pubspec.name と完全一致 OR `<pubspec.name>-*`」
+  の全 hit を集める設計に変更
+- 各 engine 毎に独立して `/recommend_next` / `/annotations` /
+  `/incidents` を取得
+- briefing 出力を **engine 別セクション** で並列表示:
+  ```
+  ### `commandcraft` (port 8766)
+  🖊 Pending annotations: 2
+  ...
+  ### `commandcraft-overlay` (port 8767)
+  ⚠ Past incidents: 1
+  ...
+  ```
+- 検出 engine 一覧を冒頭に表示 (`DevServers detected: ...`)
+
+### Setup pattern (AGENTS.md にも記載)
+```dart
+// main.dart — メイン engine
+await FlutterClaudeDev.init(appName: 'commandcraft', port: 8766);
+
+// overlayMain — オーバーレイ engine
+@pragma('vm:entry-point')
+void overlayMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await FlutterClaudeDev.init(
+    appName: 'commandcraft-overlay',  // suffix で命名
+    port: 8767,                        // 別 port
+  );
+  runApp(const OverlayApp());
+}
+```
+
+### Why
+Claude が 1 セッションでメイン UI とオーバーレイ UI の両方を完全観測できる。
+フローティングバブルの状態が「snapshot で取れない / find_elements で見えない」
+構造的盲点が解消。
+
 ## 1.4.4 — `screenshot_device` MCP tool (フローティングアプリ対応)
 
 CommandCRAFT (フローティング表示アプリ) で発覚した「ダッシュボードに

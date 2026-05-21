@@ -136,6 +136,35 @@ scenario:
 6. 完了したら delete_annotation {id: 0} で消す
 ```
 
+### D-overlay. 「フローティング / オーバーレイアプリの中身を見たい」
+
+`flutter_overlay_window` 等は **別の FlutterEngine** で描画される。
+flutter_claude_dev はデフォではメイン engine しか観測できない (port 8765)。
+オーバーレイ側も観測したいなら、オーバーレイ entry point でも init する:
+
+```dart
+@pragma('vm:entry-point')
+void overlayMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await FlutterClaudeDev.init(
+    appName: 'commandcraft-overlay',  // ← pubspec.name に suffix で命名
+    port: 8767,                        // ← メインと別 port
+  );
+  runApp(const OverlayApp());
+}
+```
+
+v1.4.5 以降の `session_briefing.sh` は `pubspec.name` と `<pubspec.name>-*`
+で始まる app を全部 hit するので、両方の DevServer が briefing に並ぶ。
+
+それぞれの DevServer を叩く時:
+```bash
+curl http://127.0.0.1:8766/snapshot   # メイン engine
+curl http://127.0.0.1:8767/snapshot   # オーバーレイ engine
+```
+
+OS レベル (= Flutter の外側まで) のスクショは `screenshot_device` (v1.4.4) で。
+
 ### D. 「ホットリロードしたい」
 
 ```
