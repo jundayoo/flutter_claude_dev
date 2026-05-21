@@ -358,6 +358,7 @@ const dashboardHtml = r'''
 <body>
 <header>
   <h1>🧠 flutter_claude_dev</h1>
+  <select id="engine-select" style="background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:3px 8px;font-size:11px;font-family:ui-monospace,monospace" title="DevServer engine (multi-engine apps の切替用)"></select>
   <span class="meta" id="meta-screen">screen: …</span>
   <span class="meta" id="meta-route">route: …</span>
   <span class="stat" id="stat-ws"><span class="status-dot" id="ws-dot"></span><span id="ws-state">connecting…</span></span>
@@ -918,8 +919,71 @@ function connectWS() {
   };
 }
 
+// --------- multi-engine 切替 (v1.4.6) ---------
+// 自分の /health.app の prefix (例 commandcraft) に一致する他 port を探して
+// engine セレクタに並べる。切替時はその port にページごと redirect。
+async function discoverEngines() {
+  const sel = $('#engine-select');
+  if (!sel) return;
+  // 自分の app と現在 port を取得
+  let myApp = '';
+  let myPort = location.port || (location.protocol === 'https:' ? '443' : '80');
+  try {
+    const r = await fetch('/health', { cache: 'no-store' });
+    const d = await r.json();
+    myApp = d.app || '';
+  } catch (_) { return; }
+  // app の prefix を計算 (suffix `-...` を落とす)
+  const idx = myApp.indexOf('-');
+  const appPrefix = idx > 0 ? myApp.slice(0, idx) : myApp;
+  // 探索範囲 (今の port を中心に上下を多少 scan)
+  const myPortNum = parseInt(myPort, 10);
+  const candidates = new Set();
+  for (let p = 8765; p <= 8775; p++) candidates.add(p);
+  candidates.add(myPortNum);
+  const found = [];
+  await Promise.all([...candidates].map(async (p) => {
+    if (p === myPortNum) {
+      found.push({ port: p, app: myApp, self: true });
+      return;
+    }
+    try {
+      const r = await fetch(`http://127.0.0.1:${p}/health`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(800),
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      const a = d.app || '';
+      if (a === appPrefix || a.startsWith(appPrefix + '-')) {
+        found.push({ port: p, app: a, self: false });
+      }
+    } catch (_) {}
+  }));
+  found.sort((a, b) => a.port - b.port);
+  // セレクタに反映
+  sel.innerHTML = '';
+  for (const e of found) {
+    const opt = document.createElement('option');
+    opt.value = String(e.port);
+    opt.textContent = `${e.app}@${e.port}${e.self ? ' (current)' : ''}`;
+    if (e.self) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  if (found.length <= 1) {
+    sel.style.display = 'none';  // 1 つしか無ければ隠す
+  }
+  sel.addEventListener('change', () => {
+    const newPort = sel.value;
+    if (newPort && newPort !== String(myPortNum)) {
+      location.href = `http://${location.hostname}:${newPort}/`;
+    }
+  });
+}
+
 // --------- 初期化 ---------
 setShotRate(500);
+discoverEngines();
 refreshSnapshot();
 refreshActions();
 refreshAnnotations();
@@ -930,6 +994,7 @@ setInterval(refreshSnapshot, 1500);
 setInterval(refreshActions, 3000);
 setInterval(refreshAnnotations, 2000);
 setInterval(refreshIncidents, 3000);
+setInterval(discoverEngines, 10000);  // 後から起動した engine も拾う
 </script>
 </body>
 </html>

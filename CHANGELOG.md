@@ -2,6 +2,32 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.6 — Dashboard に engine 切替セレクタ
+
+v1.4.5 で session_briefing は multi-engine 対応したが、Web Dashboard は
+開いてる port の DevServer しか見えなかった (= オーバーレイ engine の
+Dashboard 操作には別タブで `http://127.0.0.1:8767/` を手動で開く必要)。
+
+### Added (dashboard_html)
+- ヘッダーに **engine 切替セレクタ** (`<select id="engine-select">`)
+  - 起動時 + 10 秒間隔で port 8765-8775 を scan
+  - 自分の app 名 prefix と一致 (`<name>` or `<name>-*`) する全 engine を列挙
+  - 切替時は `location.href` で対象 port の `/` に redirect
+  - 候補が 1 つだけの時はセレクタ自体を非表示
+- すべて相対パス fetch なので JS 側の baseUrl 変更は不要
+- 既存 CORS 設定 (127.0.0.1:任意 port 許可) で cross-port `/health` も通る
+
+### UX
+```
+[🧠 flutter_claude_dev]  [commandcraft@8766 (current) ▼]  screen: ...
+                          commandcraft@8766 (current)
+                          commandcraft-overlay@8767
+```
+
+選んだ瞬間にそっちの DevServer のダッシュボードに切り替わる。
+フローティング系アプリでメイン UI / オーバーレイ UI を 1 ブラウザ
+タブで往復可能。
+
 ## 1.4.5 — 複数 DevServer 対応 (multi-engine briefing)
 
 フローティング / オーバーレイ系アプリは `flutter_overlay_window` 等で
