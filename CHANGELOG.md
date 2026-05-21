@@ -2,6 +2,50 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.6.0 — Floating-overlay 開発環境フルセット
+
+フローティング表示アプリ (CommandCRAFT 等) の開発体験を構造的に底上げする
+大型リリース。4 つの MCP tool + 2 つの widget で「multi-engine 前提の
+Flutter 開発」を一級市民にする。
+
+### Added — MCP tools (4)
+- **`hot_reload_all`**: port range scan で全 engine 同時 reload。
+  メイン + オーバーレイで build/install を 2 回繰り返す苦行から解放。
+- **`overlay_status`**: 全 engine の health/actions/incidents/annotations/
+  vmService を 1 コールで JSON 集約。新セッション開始時の状況把握用。
+- **`engines`**: 軽量 engine 一覧 (port + app + version のみ)。
+- **`bridge_call`**: 任意 port の `KumaOverlayBridge` channel に payload 投げて
+  応答を見る debug tool。Dart コード書かずに handler を testable に。
+
+### Added — Widgets (2)
+- **`KumaOverlayBubble`**:
+  - `Listener` で raw pointer event を扱う → multi-touch で暴れない
+  - 最初の指 ID だけ追跡、他指は ignore
+  - tap / longPress / drag を tap timeout + threshold で正しく切り分け
+  - `onDragDelta(dx, dy)` で OS Window 移動責務を呼び出し側に expose
+  - `KumaInteractive` 実装 (AI から `tap {id}` で発火可)
+- **`KumaOverlayPanel`** + **`KumaOverlayPanelController`**:
+  - collapsed ↔ expanded を `AnimatedSize` で滑らかリサイズ
+  - `onSizeRequested(Size)` で OS Window リサイズ責務を expose
+  - `expand()` / `collapse()` / `toggle()` API
+  - `tapToToggle: true` でバブル時タップ自動 expand
+  - `KumaInteractive` (AI から `expand` / `collapse` / `toggle` 可)
+
+### Tests
+- `KumaOverlayPanelController` の state 遷移 + notify 確認 3 件 / total 28
+
+### AGENTS.md
+- アンチパターン表に 4 行追加 (drag 自作 / panel 自作 / 1 engine reload /
+  engine 個別 curl)
+
+### Why
+CommandCRAFT のような multi-engine app の開発で、これまで:
+- 毎回 `flutter build apk && adb install` で 5 秒 × N 回
+- バブルのドラッグが multi-touch で暴れる罠を毎度踏む
+- パネルサイズ変更のたび手動で WindowManager.LayoutParams 計算
+- engine ごとに `curl /health` を打って状態確認
+…全部 1 行 wrap / 1 コールで済むようになった。
+
 ## 1.5.0 — `KumaOverlayBridge`: cross-engine messaging
 
 CommandCRAFT で報告された **flutter_overlay_window 0.5.0 の overlay→main

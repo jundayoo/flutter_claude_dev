@@ -234,6 +234,7 @@ void main() {
   });
 
   _bridgeTests();
+  _overlayPanelControllerTests();
 
   group('StateObserverRegistry', () {
     tearDown(() => StateObserverRegistry.register(null));
@@ -275,6 +276,48 @@ class _FakeRoute<T> extends Route<T> {
   final bool fakeCurrent;
   @override
   bool get isCurrent => fakeCurrent;
+}
+
+// v1.6: KumaOverlayPanelController tests
+void _overlayPanelControllerTests() {
+  group('KumaOverlayPanelController', () {
+    test('default state is collapsed', () {
+      final c = KumaOverlayPanelController();
+      expect(c.expanded, isFalse);
+      expect(c.collapsed, isTrue);
+    });
+
+    test('initial expanded=true is respected', () {
+      final c = KumaOverlayPanelController(expanded: true);
+      expect(c.expanded, isTrue);
+    });
+
+    test('expand / collapse / toggle update state and notify', () {
+      final c = KumaOverlayPanelController();
+      var count = 0;
+      c.addListener(() => count++);
+
+      c.expand();
+      expect(c.expanded, isTrue);
+      expect(count, 1);
+
+      // expand 2 回目は no-op (state 同じなので)
+      c.expand();
+      expect(count, 1);
+
+      c.collapse();
+      expect(c.expanded, isFalse);
+      expect(count, 2);
+
+      c.toggle();
+      expect(c.expanded, isTrue);
+      expect(count, 3);
+
+      c.toggle();
+      expect(c.expanded, isFalse);
+      expect(count, 4);
+    });
+  });
 }
 
 // v1.5: KumaOverlayBridge tests (in-process handler / publish 配信)

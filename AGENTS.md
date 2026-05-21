@@ -233,6 +233,10 @@ mcp call hot_reload
 | Navigator.push 後に裏画面の id を叩く | v1.4 で `wasHiddenAtInvoke: true` が返る。`/snapshot` の `registeredActions` を信じろ |
 | NavigationBar の各タブを自前 Row に置換 | `KumaNavigationBar` を使う (v1.4)、見た目維持で id 付く |
 | フローティングアプリで `screenshot` 使う | Flutter 内しか撮れない。`screenshot_device` (v1.4.4) で OS レベル取得 |
+| バブルのドラッグを `GestureDetector` で自作 | `KumaOverlayBubble` (v1.6) を使う。multi-touch 暴れない |
+| バブル↔パネル切替を手書きで | `KumaOverlayPanel` (v1.6)、AnimatedSize + onSizeRequested |
+| `hot_reload` で 1 engine しか reload しない | `hot_reload_all` (v1.6)、両 engine 同時 |
+| `/health` `/actions` `/incidents` を engine ごとに別 curl | `overlay_status` (v1.6)、1 コールで全部 |
 
 ## 困ったときの最終手段
 

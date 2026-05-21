@@ -265,12 +265,87 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="hot_reload",
             description=(
-                "Trigger Flutter hot reload via the Dart VM Service. "
-                "Re-runs main() preserving app state. Useful after editing "
-                "Dart source files. Requires the app to be launched via "
-                "`flutter run` (not just `adb install`)."
+                "Trigger Flutter hot reload on the **default DevServer** "
+                "(port 8765 unless FLUTTER_CLAUDE_DEV_URL is set). "
+                "Re-runs main() preserving app state. Requires the app to be "
+                "launched via `flutter run`.\n"
+                "FOR MULTI-ENGINE APPS (e.g. floating overlay): use "
+                "`hot_reload_all` instead — this tool only reloads one engine."
             ),
             inputSchema={"type": "object", "properties": {}},
+        ),
+        Tool(
+            name="hot_reload_all",
+            description=(
+                "Hot reload **every live engine** discovered in the port range. "
+                "Scans 8765-8775 (configurable), reads each one's /vm-service, "
+                "and triggers reloadSources on every isolate in every engine "
+                "in parallel.\n"
+                "USE WHEN: editing Dart code in an app with multiple "
+                "FlutterEngines (main + floating overlay, main + isolate "
+                "workers, etc.). One call reloads them all."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "port_min": {"type": "integer", "default": 8765},
+                    "port_max": {"type": "integer", "default": 8775},
+                },
+            },
+        ),
+        Tool(
+            name="overlay_status",
+            description=(
+                "One-shot snapshot of all live DevServers in the port range. "
+                "Returns: app name, version, action count, incident count, "
+                "annotation count, and registered actions PER ENGINE.\n"
+                "USE WHEN: starting a session in a multi-engine app, or when "
+                "you suspect one engine has died. Faster than calling /health "
+                "+ /actions + /incidents per port manually."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "port_min": {"type": "integer", "default": 8765},
+                    "port_max": {"type": "integer", "default": 8775},
+                },
+            },
+        ),
+        Tool(
+            name="engines",
+            description=(
+                "List all live DevServers (engines) in the port range with "
+                "just their port + app + version. Lightweight — use this to "
+                "see which engines are up, then call specific tools per port."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "port_min": {"type": "integer", "default": 8765},
+                    "port_max": {"type": "integer", "default": 8775},
+                },
+            },
+        ),
+        Tool(
+            name="bridge_call",
+            description=(
+                "Debug helper: send a payload to a KumaOverlayBridge channel "
+                "on a specific port and return the result. Equivalent to "
+                "`POST /bridge/<channel>` with {'payload': ...}.\n"
+                "USE WHEN: you want to test if a bridge handler is registered "
+                "and works, without writing Dart code. Saves 1 build cycle."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "port": {"type": "integer"},
+                    "channel": {"type": "string"},
+                    "payload": {
+                        "description": "Any JSON-serializable value",
+                    },
+                },
+                "required": ["port", "channel"],
+            },
         ),
         Tool(
             name="restart_app",
@@ -509,6 +584,89 @@ async def _http(client: httpx.AsyncClient, method: str, path: str, **kwargs):
     r = await client.request(method, url, timeout=HTTP_TIMEOUT, **kwargs)
     r.raise_for_status()
     return r
+
+
+async def _discover_engines(
+    client: httpx.AsyncClient,
+    port_min: int = 8765,
+    port_max: int = 8775,
+) -> list[dict[str, Any]]:
+    """Scan port range and return all live DevServers as
+    `[{port, app, appVersion, packageVersion}, ...]`."""
+    results: list[dict[str, Any]] = []
+
+    async def probe(p: int):
+        try:
+            r = await client.get(f"http://127.0.0.1:{p}/health", timeout=1.0)
+            if r.status_code != 200:
+                return
+            d = r.json()
+            results.append({
+                "port": p,
+                "app": d.get("app"),
+                "appVersion": d.get("appVersion"),
+                "packageVersion": d.get("packageVersion"),
+            })
+        except Exception:
+            pass
+
+    await asyncio.gather(*(probe(p) for p in range(port_min, port_max + 1)))
+    results.sort(key=lambda e: e["port"])
+    return results
+
+
+async def _hot_reload_one(client: httpx.AsyncClient, port: int) -> dict[str, Any]:
+    """Trigger reloadSources on a single engine's VM Service. Returns
+    `{port, ok, isolates|error}`."""
+    try:
+        r = await client.get(
+            f"http://127.0.0.1:{port}/vm-service", timeout=3.0
+        )
+        info = r.json()
+    except Exception as e:
+        return {"port": port, "ok": False, "error": f"vm-service fetch: {e}"}
+
+    ws_uri = info.get("wsUri")
+    if not ws_uri:
+        return {"port": port, "ok": False, "error": "VM Service URI unavailable (release build?)"}
+
+    parsed = urlparse(ws_uri)
+    vm_port = parsed.port
+    if vm_port:
+        try:
+            subprocess.run(
+                ["adb", "forward", f"tcp:{vm_port}", f"tcp:{vm_port}"],
+                timeout=5, capture_output=True,
+            )
+        except Exception as e:
+            return {"port": port, "ok": False, "error": f"adb forward failed: {e}"}
+
+    try:
+        async with websockets.connect(ws_uri) as ws:
+            vm = await _vm_call(ws, 1, "getVM")
+            isolates = vm.get("result", {}).get("isolates", [])
+            if not isolates:
+                return {"port": port, "ok": False, "error": "no isolates"}
+            results = []
+            for i, iso in enumerate(isolates):
+                resp = await _vm_call(
+                    ws, 10 + i, "reloadSources",
+                    {"isolateId": iso["id"]},
+                )
+                success = resp.get("result", {}).get("success", False)
+                results.append({
+                    "isolate": iso.get("name"),
+                    "success": success,
+                    "result": resp.get("result"),
+                    "error": resp.get("error"),
+                })
+        return {
+            "port": port,
+            "ok": all(r["success"] for r in results),
+            "isolates": results,
+        }
+    except Exception as e:
+        return {"port": port, "ok": False, "error": f"VM Service call: {e}"}
 
 
 @server.call_tool()
@@ -826,6 +984,121 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
                         ensure_ascii=False, indent=2,
                     ),
                 )]
+
+            if name == "hot_reload_all":
+                port_min = arguments.get("port_min", 8765)
+                port_max = arguments.get("port_max", 8775)
+                engines = await _discover_engines(client, port_min, port_max)
+                if not engines:
+                    return [TextContent(
+                        type="text",
+                        text=f"No DevServers found in port range {port_min}-{port_max}",
+                    )]
+                tasks = [_hot_reload_one(client, e["port"]) for e in engines]
+                reload_results = await asyncio.gather(*tasks)
+                return [TextContent(
+                    type="text",
+                    text=json.dumps({
+                        "ok": all(r.get("ok") for r in reload_results),
+                        "engineCount": len(engines),
+                        "engines": [
+                            {**e, **r}
+                            for e, r in zip(engines, reload_results)
+                        ],
+                    }, ensure_ascii=False, indent=2),
+                )]
+
+            if name == "overlay_status":
+                port_min = arguments.get("port_min", 8765)
+                port_max = arguments.get("port_max", 8775)
+                engines = await _discover_engines(client, port_min, port_max)
+                if not engines:
+                    return [TextContent(
+                        type="text",
+                        text=f"No DevServers found in port range {port_min}-{port_max}",
+                    )]
+                async def fetch_status(e):
+                    p = e["port"]
+                    base = f"http://127.0.0.1:{p}"
+                    out = dict(e)
+                    for path, key in [
+                        ("/actions", "actions"),
+                        ("/incidents", "incidents"),
+                        ("/annotations", "annotations"),
+                        ("/vm-service", "vmService"),
+                    ]:
+                        try:
+                            r = await client.get(base + path, timeout=2.0)
+                            if r.status_code == 200:
+                                out[key] = r.json()
+                            else:
+                                out[key] = {"_status": r.status_code}
+                        except Exception as ex:
+                            out[key] = {"_error": str(ex)}
+                    return out
+                statuses = await asyncio.gather(*(fetch_status(e) for e in engines))
+                # actions の中身は重いので count に圧縮
+                for s in statuses:
+                    if isinstance(s.get("actions"), dict):
+                        a = s["actions"]
+                        s["actions"] = {
+                            "count": a.get("count"),
+                            "screen": a.get("screen"),
+                            "route": a.get("route"),
+                            "actionIds": [
+                                act.get("id") for act in (a.get("actions") or [])
+                            ],
+                        }
+                    if isinstance(s.get("incidents"), dict):
+                        s["incidents"] = {
+                            "count": s["incidents"].get("count"),
+                            "latest": (s["incidents"].get("incidents") or [None])[-1] if s["incidents"].get("count") else None,
+                        }
+                    if isinstance(s.get("annotations"), dict):
+                        s["annotations"] = {
+                            "count": s["annotations"].get("count"),
+                        }
+                return [TextContent(
+                    type="text",
+                    text=json.dumps({
+                        "engineCount": len(engines),
+                        "engines": statuses,
+                    }, ensure_ascii=False, indent=2),
+                )]
+
+            if name == "engines":
+                port_min = arguments.get("port_min", 8765)
+                port_max = arguments.get("port_max", 8775)
+                engines = await _discover_engines(client, port_min, port_max)
+                return [TextContent(
+                    type="text",
+                    text=json.dumps({
+                        "count": len(engines),
+                        "engines": engines,
+                    }, ensure_ascii=False, indent=2),
+                )]
+
+            if name == "bridge_call":
+                port = arguments["port"]
+                channel = arguments["channel"]
+                payload = arguments.get("payload")
+                url = f"http://127.0.0.1:{port}/bridge/{channel}"
+                try:
+                    r = await client.post(
+                        url, json={"payload": payload}, timeout=10.0,
+                    )
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps({
+                            "status": r.status_code,
+                            "body": r.json() if r.headers.get("content-type", "").startswith("application/json") else r.text,
+                        }, ensure_ascii=False, indent=2),
+                    )]
+                except Exception as e:
+                    return [TextContent(
+                        type="text",
+                        text=f"bridge_call failed: {e}",
+                    )]
 
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
         except httpx.ConnectError as e:

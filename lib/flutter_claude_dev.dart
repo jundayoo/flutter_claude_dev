@@ -38,3 +38,9 @@ export 'src/widgets/kuma_toggle.dart';
 
 // v1.4: NavigationBar の見た目維持で各タブを id 化する Widget。
 export 'src/widgets/kuma_navigation_bar.dart';
+
+// v1.6: フローティングオーバーレイアプリ向け widget セット。
+// KumaOverlayBubble: ドラッグ・タップ・長押しを multi-touch 安全に。
+// KumaOverlayPanel: バブル ↔ パネル切替 + AnimatedSize リサイズ。
+export 'src/widgets/kuma_overlay_bubble.dart';
+export 'src/widgets/kuma_overlay_panel.dart';
