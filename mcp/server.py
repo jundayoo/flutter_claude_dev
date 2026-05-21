@@ -51,7 +51,11 @@ async def list_tools() -> list[Tool]:
                 "you've just triggered a navigation or animation, otherwise "
                 "you'll capture a half-rendered frame.\n"
                 "Use ratio (0.25-3.0, default 1.0) to trade size vs detail. "
-                "0.6 is plenty for AI visual inspection."
+                "0.6 is plenty for AI visual inspection.\n"
+                "LIMITATION: only captures Flutter's RenderRepaintBoundary, "
+                "i.e. the Flutter view itself. Floating overlays "
+                "(SYSTEM_ALERT_WINDOW), system dialogs, and notification bar "
+                "are NOT included — use `screenshot_device` for those."
             ),
             inputSchema={
                 "type": "object",
@@ -60,6 +64,31 @@ async def list_tools() -> list[Tool]:
                         "type": "number",
                         "description": "Pixel ratio (0.25-3.0). Larger = higher res but bigger.",
                         "default": 1.0,
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="screenshot_device",
+            description=(
+                "Take an OS-level screenshot via `adb exec-out screencap -p`.\n"
+                "Unlike `screenshot` which captures only Flutter's view, this "
+                "captures the **entire device screen** — including:\n"
+                "  - Floating overlay widgets (SYSTEM_ALERT_WINDOW apps)\n"
+                "  - System dialogs, permission prompts\n"
+                "  - Notification shade / status bar\n"
+                "  - Anything drawn outside the Flutter view\n"
+                "BEST PRACTICE: use this for apps that use overlay permission "
+                "(floating-widget apps, screen-record apps, accessibility "
+                "service UIs). Use the regular `screenshot` for normal "
+                "Flutter-only apps — it's faster and more efficient."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "device": {
+                        "type": "string",
+                        "description": "Optional `adb -s <serial>` for multi-device setups",
                     },
                 },
             },
@@ -495,6 +524,64 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[Any]:
                     TextContent(
                         type="text",
                         text=f"Screenshot taken ({len(r.content)} bytes, ratio={ratio})",
+                    ),
+                ]
+
+            if name == "screenshot_device":
+                cmd = ["adb"]
+                device = arguments.get("device")
+                if device:
+                    cmd += ["-s", device]
+                # `exec-out` returns binary stdout without TTY line conversion.
+                cmd += ["exec-out", "screencap", "-p"]
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        timeout=15,
+                    )
+                except FileNotFoundError:
+                    return [
+                        TextContent(
+                            type="text",
+                            text="`adb` is not on PATH. Install Android Platform-Tools.",
+                        )
+                    ]
+                except subprocess.TimeoutExpired:
+                    return [
+                        TextContent(
+                            type="text",
+                            text="adb screencap timed out (>15s). Device unreachable?",
+                        )
+                    ]
+                if proc.returncode != 0:
+                    err = proc.stderr.decode(errors="replace").strip()
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"adb screencap failed (rc={proc.returncode}): {err}",
+                        )
+                    ]
+                png = proc.stdout
+                if not png or len(png) < 64:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=(
+                                "adb screencap returned empty/tiny output. "
+                                "Connect a device and `adb devices` to verify."
+                            ),
+                        )
+                    ]
+                b64 = base64.b64encode(png).decode()
+                return [
+                    ImageContent(type="image", data=b64, mimeType="image/png"),
+                    TextContent(
+                        type="text",
+                        text=(
+                            f"Device screenshot taken ({len(png)} bytes, OS-level capture "
+                            f"— includes floating overlays / system UI)"
+                        ),
                     ),
                 ]
 

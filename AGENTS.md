@@ -160,6 +160,7 @@ mcp call hot_reload
 | README を見ずに API 探検 | この AGENTS.md と `health` 叩け |
 | Navigator.push 後に裏画面の id を叩く | v1.4 で `wasHiddenAtInvoke: true` が返る。`/snapshot` の `registeredActions` を信じろ |
 | NavigationBar の各タブを自前 Row に置換 | `KumaNavigationBar` を使う (v1.4)、見た目維持で id 付く |
+| フローティングアプリで `screenshot` 使う | Flutter 内しか撮れない。`screenshot_device` (v1.4.4) で OS レベル取得 |
 
 ## 困ったときの最終手段
 

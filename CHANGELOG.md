@@ -2,6 +2,38 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.4.4 — `screenshot_device` MCP tool (フローティングアプリ対応)
+
+CommandCRAFT (フローティング表示アプリ) で発覚した「ダッシュボードに
+オーバーレイ部分が映らない」問題への対応。
+
+### 背景
+- `screenshot` は Flutter の RenderRepaintBoundary 経由で撮影
+- = Flutter view 内しか撮れない
+- フローティングアプリ (SYSTEM_ALERT_WINDOW) / システム dialog /
+  通知バー / アクセシビリティ UI は Flutter の外側で描画される
+  → Flutter からは存在自体見えない
+
+### Added
+- **MCP tool `screenshot_device`** (新規 28 番目の tool)
+  - Mac 側 Python から `adb exec-out screencap -p` を叩く
+  - OS レベルの画面全体を PNG で取得
+  - フローティングオーバーレイ / システム dialog / 通知 etc 全部含む
+  - 複数デバイス時は `device: "<serial>"` で指定可能
+  - adb 不在 / 接続失敗 / timeout は丁寧なエラーメッセージ
+- 既存 `screenshot` tool description に LIMITATION を追記:
+  「フローティングオーバーレイは含まない、`screenshot_device` を使え」
+
+### AGENTS.md
+- アンチパターン表に「フローティングアプリで `screenshot` を使う」追加
+
+### 使い分け
+| アプリの種類 | 推奨 |
+|------|------|
+| 通常の Flutter アプリ | `screenshot` (高速、Flutter context つき) |
+| フローティング / オーバーレイ / システム dialog 系 | `screenshot_device` |
+| ネイティブクラッシュ直後の画面凍結 | `screenshot_device` (Flutter 死亡時のため) |
+
 ## 1.4.3 — Dashboard に Incidents セクション + 過去ログ初期表示
 
 「アプリがクラッシュするのにダッシュボードログにエラーが出ない」
