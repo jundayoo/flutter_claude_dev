@@ -199,4 +199,25 @@ class KumaOverlay {
     final r = await _channel.invokeMethod<bool>('isRunning');
     return r ?? false;
   }
+
+  /// `POST_NOTIFICATIONS` permission (API 33+ で必須) を取得済みか。
+  /// API 32 以下では常時 true (permission 不要)。
+  static Future<bool> hasNotificationPermission() async {
+    if (!Platform.isAndroid) return false;
+    final r = await _channel.invokeMethod<bool>('hasNotificationPermission');
+    return r ?? false;
+  }
+
+  /// `POST_NOTIFICATIONS` permission をランタイム取得 (API 33+)。
+  /// ユーザー許可ダイアログを出して、結果を bool で返す。
+  /// API 32 以下では即 true。
+  ///
+  /// FG service の通知を表示するために実質必須なので、
+  /// `start()` 呼ぶ前に取っておくのが定石。
+  static Future<bool> requestNotificationPermission() async {
+    if (!Platform.isAndroid) return false;
+    final r =
+        await _channel.invokeMethod<bool>('requestNotificationPermission');
+    return r ?? false;
+  }
 }

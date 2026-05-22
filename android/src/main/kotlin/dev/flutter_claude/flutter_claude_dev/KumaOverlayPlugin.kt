@@ -1,12 +1,16 @@
 package dev.flutter_claude.flutter_claude_dev
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.NonNull
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -20,12 +24,14 @@ import io.flutter.plugin.common.PluginRegistry
  * `KumaOverlayService` (FG service) に委譲する。
  */
 class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
-    ActivityAware, PluginRegistry.ActivityResultListener {
+    ActivityAware, PluginRegistry.ActivityResultListener,
+    PluginRegistry.RequestPermissionsResultListener {
 
     companion object {
         const val CHANNEL = "flutter_claude_dev/overlay"
         const val EVENT_CHANNEL = "flutter_claude_dev/overlay_events"
         const val REQUEST_OVERLAY_PERMISSION = 50871
+        const val REQUEST_NOTIFICATION_PERMISSION = 50872
 
         @Volatile
         var instance: KumaOverlayPlugin? = null
@@ -36,6 +42,7 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private var context: Context? = null
     private var activity: Activity? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingNotificationResult: MethodChannel.Result? = null
 
     override fun onAttachedToEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -53,12 +60,14 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activity = binding.activity
         binding.addActivityResultListener(this)
+        binding.addRequestPermissionsResultListener(this)
     }
 
     override fun onDetachedFromActivityForConfigChanges() { activity = null }
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
         activity = binding.activity
         binding.addActivityResultListener(this)
+        binding.addRequestPermissionsResultListener(this)
     }
     override fun onDetachedFromActivity() { activity = null }
 
@@ -67,6 +76,19 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         val granted = hasOverlayPermission()
         pendingPermissionResult?.success(granted)
         pendingPermissionResult = null
+        return true
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode != REQUEST_NOTIFICATION_PERMISSION) return false
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pendingNotificationResult?.success(granted)
+        pendingNotificationResult = null
         return true
     }
 
@@ -160,6 +182,37 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 result.success(true)
             }
 
+            "hasNotificationPermission" -> {
+                result.success(hasNotificationPermission())
+            }
+
+            "requestNotificationPermission" -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    // API 32 以下では permission 不要、常時付与扱い
+                    result.success(true)
+                    return
+                }
+                if (hasNotificationPermission()) {
+                    result.success(true)
+                    return
+                }
+                val act = activity
+                if (act == null) {
+                    result.error(
+                        "NO_ACTIVITY",
+                        "requestNotificationPermission requires foreground activity",
+                        null,
+                    )
+                    return
+                }
+                pendingNotificationResult = result
+                ActivityCompat.requestPermissions(
+                    act,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_NOTIFICATION_PERMISSION,
+                )
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -169,6 +222,15 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             Settings.canDrawOverlays(ctx)
         } else true
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        val ctx = context ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            ctx,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     /** Service から「orientation 変わったよ」を Dart 側に通知する */

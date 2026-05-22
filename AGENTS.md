@@ -136,6 +136,18 @@ scenario:
 6. 完了したら delete_annotation {id: 0} で消す
 ```
 
+### D-native-caveats. Android OS の制約まとめ ★v1.8.2★
+
+`KumaOverlay` でも回避できない Android OS / OEM レイヤの制約:
+
+| 制約 | 影響 | 対処 |
+|------|------|------|
+| `POST_NOTIFICATIONS` (API 33+) | FG service の通知が出ない | v1.8.2 で `KumaOverlay.requestNotificationPermission()` 追加。`start()` 前に必ず取る |
+| Background からの FG service 起動禁止 (API 31+) | アプリが非フォアグラウンド時に `start()` 不可 | フォアグラウンドから起動する。Boot Receiver 自動起動は別 path 必要 |
+| OEM 自動起動制限 (Xiaomi/OPPO/Huawei/Honor) | アプリ kill 後の再起動が独自設定で制限 | Android API では取得不可。アプリ側でデバイス検知 → 案内表示 |
+| `FLAG_SECURE` のアプリ上に overlay 出せない | 銀行アプリ / Netflix / DRM コンテンツ上に表示されない | 仕様、対処不可。CommandCRAFT (Minecraft) は問題なし |
+| Google Play 審査 | `SYSTEM_ALERT_WINDOW` 使用アプリは詳細説明必須、規則違反でリジェクト | アプリ側責務、SDK 範囲外 |
+
 ### D-native. 「フローティング自体を flutter_claude_dev で完結させたい」 ★v1.8★
 
 `flutter_overlay_window` の代わりに **`KumaOverlay`** を使う (自前 Kotlin plugin)。

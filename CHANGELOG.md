@@ -2,6 +2,42 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.2 — `POST_NOTIFICATIONS` 取得 + OS 制約ドキュメント
+
+Android 13+ (API 33+) で `POST_NOTIFICATIONS` がランタイム permission に
+なり、未取得だと FG service の通知が出ない。これを取得するロジックを
+plugin に内蔵。
+
+### Added
+- **`KumaOverlay.hasNotificationPermission()`**: 取得状態確認
+- **`KumaOverlay.requestNotificationPermission()`**: ランタイム取得
+  - API 33+: 標準ダイアログ表示
+  - API 32 以下: 即 true (permission 不要)
+- Kotlin: `PluginRegistry.RequestPermissionsResultListener` 実装
+
+### Dependencies
+- `androidx.core:core-ktx:1.13.1` を plugin に追加 (`ContextCompat` / `ActivityCompat` 用)
+
+### 推奨起動シーケンス
+```dart
+// 1. notification permission (API 33+)
+if (!await KumaOverlay.hasNotificationPermission()) {
+  await KumaOverlay.requestNotificationPermission();
+}
+// 2. overlay permission
+if (!await KumaOverlay.hasPermission()) {
+  await KumaOverlay.requestPermission();
+}
+// 3. overlay 起動
+await KumaOverlay.start(...);
+```
+
+### AGENTS.md
+- 「Android OS の制約まとめ」セクション追加
+  - POST_NOTIFICATIONS / Background FG service / OEM 自動起動 /
+    FLAG_SECURE / Google Play 審査
+  - 回避できないものは「対処方針」を明記
+
 ## 1.8.1 — `KumaOverlay.setFocusable()`: オーバーレイ内でテキストコピー&ペースト
 
 flutter_overlay_window では「パネル内 TextField のテキストをコピーできない」
