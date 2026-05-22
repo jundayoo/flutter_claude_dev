@@ -115,6 +115,7 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                         (args["notificationTitle"] as? String) ?: "Overlay running")
                     putExtra("notificationBody",
                         (args["notificationBody"] as? String) ?: "Tap to return to app")
+                    putExtra("focusable", (args["focusable"] as? Boolean) ?: false)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     ctx.startForegroundService(intent)
@@ -151,6 +152,13 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             }
 
             "isRunning" -> result.success(KumaOverlayService.activeInstance != null)
+
+            "setFocusable" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()
+                val focusable = (args["focusable"] as? Boolean) ?: false
+                KumaOverlayService.activeInstance?.setFocusable(focusable)
+                result.success(true)
+            }
 
             else -> result.notImplemented()
         }

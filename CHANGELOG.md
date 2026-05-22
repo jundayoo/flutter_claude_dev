@@ -2,6 +2,36 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.1 — `KumaOverlay.setFocusable()`: オーバーレイ内でテキストコピー&ペースト
+
+flutter_overlay_window では「パネル内 TextField のテキストをコピーできない」
+「キーボードが出ない」「テキスト選択ハンドルが消える」問題があった。
+原因は `FLAG_NOT_FOCUSABLE` を常時セットしてるため。
+
+### Added
+- **`KumaOverlay.setFocusable(bool)`**: フラグを動的切替
+  - `true`: `FLAG_NOT_FOCUSABLE` を外し `FLAG_ALT_FOCUSABLE_IM` を立てる
+    → IME 入力 / テキスト選択 / コピー&ペースト / コンテキストメニュー が
+    全部動く
+  - `false`: `FLAG_NOT_FOCUSABLE` ON、`FLAG_ALT_FOCUSABLE_IM` OFF
+    → タッチは pass-through じゃないがフォーカス取らない (バブル時)
+- `KumaOverlay.start()` に `focusable` パラメータ追加 (初期値 false)
+
+### 推奨運用
+パネル展開で `focusable: true`、バブルに戻すとき `false`:
+```dart
+KumaOverlayPanel(
+  onStateChanged: (expanded) async {
+    await KumaOverlay.setFocusable(expanded);
+  },
+  ...
+)
+```
+
+これで:
+- バブル時: 軽量、下のアプリに干渉しない
+- パネル時: TextField でメッセージ入力 → コピペ自在
+
 ## 1.8.0 — 自前 Android overlay plugin (`KumaOverlay`)
 
 `flutter_overlay_window` 0.5.0 の構造バグ (shareData 死亡、orientation 弱、

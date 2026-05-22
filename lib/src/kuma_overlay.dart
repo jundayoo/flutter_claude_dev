@@ -122,6 +122,7 @@ class KumaOverlay {
     Offset position = const Offset(100, 200),
     bool draggable = false,
     bool clickable = true,
+    bool focusable = false,
     String notificationTitle = 'Overlay running',
     String notificationBody = 'Tap to return to app',
   }) async {
@@ -136,8 +137,31 @@ class KumaOverlay {
       'y': position.dy.toInt(),
       'draggable': draggable,
       'clickable': clickable,
+      'focusable': focusable,
       'notificationTitle': notificationTitle,
       'notificationBody': notificationBody,
+    });
+    return r ?? false;
+  }
+
+  /// オーバーレイのフォーカス可否を **動的に** 切替。
+  /// - `true`: IME 入力 / テキスト選択 / コピー&ペーストが有効。
+  ///   その代わり下のアプリへの透過操作はできなくなる。
+  /// - `false`: タッチは透過しないがフォーカスは取らない (バブル時の典型)。
+  ///
+  /// パネル展開時に `true`、バブルに戻すとき `false` にするのが定番運用。
+  /// ```dart
+  /// KumaOverlayPanel(
+  ///   onStateChanged: (expanded) async {
+  ///     await KumaOverlay.setFocusable(expanded);
+  ///   },
+  ///   ...
+  /// )
+  /// ```
+  static Future<bool> setFocusable(bool focusable) async {
+    if (!Platform.isAndroid) return false;
+    final r = await _channel.invokeMethod<bool>('setFocusable', {
+      'focusable': focusable,
     });
     return r ?? false;
   }

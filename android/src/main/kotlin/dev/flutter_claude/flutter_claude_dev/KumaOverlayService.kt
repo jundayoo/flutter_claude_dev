@@ -88,6 +88,7 @@ class KumaOverlayService : Service() {
         val y = intent.getIntExtra("y", 200)
         val draggable = intent.getBooleanExtra("draggable", false)
         val clickable = intent.getBooleanExtra("clickable", true)
+        val focusable = intent.getBooleanExtra("focusable", false)
 
         // 1) FlutterEngine 生成して指定 entrypoint で起動
         val engine = FlutterEngine(this)
@@ -105,11 +106,16 @@ class KumaOverlayService : Service() {
         flutterView = view
 
         // 3) WindowManager に追加
+        // focusable=true なら FLAG_NOT_FOCUSABLE を外し、FLAG_ALT_FOCUSABLE_IM
+        // を立てる (IME 入力 + テキスト選択 + コピペが可能になる代わりに、
+        // 下のアプリへの透過操作はできなくなる。バブル時は false、パネル
+        // 展開時に true にするのが典型運用)。
         val flags =
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 (if (!clickable) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                (if (focusable) WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         val type =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -150,6 +156,30 @@ class KumaOverlayService : Service() {
         val view = flutterView ?: return
         params.x = x
         params.y = y
+        try {
+            wm.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * フォーカス可否を動的切替。focusable=true で IME 入力 / テキスト選択 /
+     * コピー&ペーストが可能になる。false で下のアプリへ透過操作可能に戻る。
+     */
+    fun setFocusable(focusable: Boolean) {
+        val params = layoutParams ?: return
+        val wm = windowManager ?: return
+        val view = flutterView ?: return
+        if (focusable) {
+            params.flags = params.flags and
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            params.flags = params.flags or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        } else {
+            params.flags = params.flags or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            params.flags = params.flags and
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv()
+        }
         try {
             wm.updateViewLayout(view, params)
         } catch (_: Exception) {}
