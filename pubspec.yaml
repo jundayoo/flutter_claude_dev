@@ -1,6 +1,6 @@
 name: flutter_claude_dev
 description: "AI (Claude/Codex/Cursor) と一緒に Flutter アプリを開発するための神経系。HTTP + MCP で実機の観測・操作・エラー解析・視覚指示・視覚回帰までを担う。"
-version: 1.7.0
+version: 1.8.0
 homepage: https://github.com/jundayoo/flutter_claude_dev
 repository: https://github.com/jundayoo/flutter_claude_dev
 
@@ -24,3 +24,14 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+
+# v1.8: plugin 格上げ (Android native code を含むため)。
+# Android で WindowManager 経由のオーバーレイ + Foreground Service を提供する
+# `KumaOverlay` クラスを Kotlin で実装。他プラットフォームでは MethodChannel
+# の no-op (オーバーレイ非対応プラットフォームは Dart 側で UnsupportedError)。
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.flutter_claude.flutter_claude_dev
+        pluginClass: KumaOverlayPlugin

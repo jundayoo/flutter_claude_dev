@@ -44,3 +44,8 @@ export 'src/widgets/kuma_navigation_bar.dart';
 // KumaOverlayPanel: バブル ↔ パネル切替 + AnimatedSize リサイズ。
 export 'src/widgets/kuma_overlay_bubble.dart';
 export 'src/widgets/kuma_overlay_panel.dart';
+
+// v1.8: 自前 overlay plugin (Android)。
+// flutter_overlay_window 0.5.0 のバグを構造的に回避するため自前実装。
+// WindowManager + FG service + 別 FlutterEngine + permission + 画面回転 listener。
+export 'src/kuma_overlay.dart';

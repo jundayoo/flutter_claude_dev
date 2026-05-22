@@ -136,6 +136,36 @@ scenario:
 6. 完了したら delete_annotation {id: 0} で消す
 ```
 
+### D-native. 「フローティング自体を flutter_claude_dev で完結させたい」 ★v1.8★
+
+`flutter_overlay_window` の代わりに **`KumaOverlay`** を使う (自前 Kotlin plugin)。
+
+```dart
+// 1. permission
+if (!await KumaOverlay.hasPermission()) {
+  await KumaOverlay.requestPermission();
+}
+
+// 2. 起動 (overlay engine + FG service + WindowManager)
+await KumaOverlay.start(
+  entryPoint: 'overlayMain',
+  size: const Size(64, 64),
+  position: const Offset(100, 200),
+);
+
+// 3. リサイズ (KumaOverlayPanel の onSizeRequested で呼ぶ)
+await KumaOverlay.resize(const Size(320, 480));
+
+// 4. 画面回転 listen
+KumaOverlay.orientationStream.listen((o) { ... });
+
+// 5. 停止
+await KumaOverlay.stop();
+```
+
+flutter_overlay_window の構造バグ (shareData 死亡 / orientation 弱) なし。
+`KumaOverlayBridge` (v1.5) と組み合わせれば overlay→main 通信も無問題。
+
 ### D-bridge. 「オーバーレイ → メイン engine にイベント送りたい (state 共有)」 ★v1.5★
 
 `flutter_overlay_window` 0.5.0 の `shareData` / `overlayListener` は

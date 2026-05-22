@@ -2,6 +2,89 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.0 — 自前 Android overlay plugin (`KumaOverlay`)
+
+`flutter_overlay_window` 0.5.0 の構造バグ (shareData 死亡、orientation 弱、
+permission UI 不安定) を構造解消するため、**自前 Kotlin plugin** を組み込み。
+パッケージを pure Dart → Flutter plugin に格上げ。
+
+### Plugin 化
+- `pubspec.yaml` に `flutter.plugin.platforms.android` 追加
+- `android/build.gradle` / `android/settings.gradle` / `AndroidManifest.xml`
+- 既存依存元 (yurukone / kuma-note) はビルド影響なし — overlay を使わなければ
+  追加 permission 設定も不要
+
+### Added — Native (Kotlin)
+- **`KumaOverlayPlugin.kt`** — MethodChannel `flutter_claude_dev/overlay`
+  - `hasPermission` / `requestPermission` (SYSTEM_ALERT_WINDOW)
+  - `start` / `stop` / `resize` / `moveTo` / `isRunning`
+  - `onActivityResult` で permission 結果を Dart に返す
+  - Service から `onConfigurationChanged` を受けて Dart に通知
+- **`KumaOverlayService.kt`** — Foreground Service
+  - 別 `FlutterEngine` を生成し、指定 entrypoint で起動
+  - `FlutterEngineCache` に登録 (デバッガ attach 可能に)
+  - `WindowManager.addView` で overlay view を出す
+  - `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_FOCUSABLE` 等のフラグを正しく組合せ
+  - resize/moveTo を `updateViewLayout` 経由で動的に
+  - `OverlayDragHandler` (optional) で WindowManager 座標を追従
+  - Android 14+ `foregroundServiceType="specialUse"` 対応
+- `AndroidManifest.xml` (plugin 側) で Service を宣言
+
+### Added — Dart API (`KumaOverlay`)
+```dart
+await KumaOverlay.requestPermission();
+await KumaOverlay.start(
+  entryPoint: 'overlayMain',
+  size: Size(64, 64),
+  position: Offset(100, 200),
+  notificationTitle: 'CommandCRAFT',
+);
+await KumaOverlay.resize(Size(320, 480));
+await KumaOverlay.moveTo(Offset(50, 50));
+KumaOverlay.orientationStream.listen((o) => ...); // 1=portrait, 2=landscape
+await KumaOverlay.stop();
+```
+
+### Setup (使う側のアプリ)
+`android/app/src/main/AndroidManifest.xml` に以下を追加:
+```xml
+<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+```
+
+overlay 側のエントリポイント (lib/main.dart 内、トップレベル関数として):
+```dart
+@pragma('vm:entry-point')
+void overlayMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await FlutterClaudeDev.init(
+    appName: 'commandcraft-overlay',
+    port: 8767,
+  );
+  runApp(const OverlayApp());
+}
+```
+
+### `flutter_overlay_window` からの移行
+| flutter_overlay_window | flutter_claude_dev |
+|------------------------|--------------------|
+| `FlutterOverlayWindow.isPermissionGranted()` | `KumaOverlay.hasPermission()` |
+| `FlutterOverlayWindow.requestPermission()` | `KumaOverlay.requestPermission()` |
+| `FlutterOverlayWindow.showOverlay(...)` | `KumaOverlay.start(...)` |
+| `FlutterOverlayWindow.resizeOverlay(w, h)` | `KumaOverlay.resize(Size(w, h))` |
+| `FlutterOverlayWindow.moveOverlay(pos)` | `KumaOverlay.moveTo(pos)` |
+| `FlutterOverlayWindow.closeOverlay()` | `KumaOverlay.stop()` |
+| `FlutterOverlayWindow.shareData(...)` (バグ済) | `KumaOverlayBridge.send(...)` (v1.5+) |
+| `overlayListener` (バグ済) | `KumaOverlayBridge.listen(...)` (v1.5+) |
+
+flutter_overlay_window への依存を完全に削除可能。pubspec から `flutter_overlay_window`
+を抜いてリビルドするだけ。
+
+### Note
+v1.8.0 は実機検証ベース。CommandCRAFT で運用しながら v1.8.x で fix する想定。
+
 ## 1.7.0 — IDE デバッガ + ネイティブクラッシュ対応 (ラストピース)
 
 「普通の Flutter 並み」評価で残った最後 2 つの差分を埋める。

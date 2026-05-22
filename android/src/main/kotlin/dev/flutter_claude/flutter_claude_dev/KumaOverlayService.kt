@@ -1,0 +1,252 @@
+package dev.flutter_claude.flutter_claude_dev
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.view.Gravity
+import android.view.WindowManager
+import io.flutter.FlutterInjector
+import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.embedding.engine.dart.DartExecutor
+
+/**
+ * オーバーレイ用 Foreground Service。
+ * - 別 FlutterEngine を生成して overlay 専用の Dart entrypoint を実行
+ * - WindowManager に FlutterView を addView
+ * - resize / move / orientation listener / stop を提供
+ */
+class KumaOverlayService : Service() {
+
+    companion object {
+        const val ACTION_START = "dev.flutter_claude.overlay.START"
+        const val ACTION_STOP = "dev.flutter_claude.overlay.STOP"
+        const val NOTIFICATION_CHANNEL_ID = "flutter_claude_dev_overlay"
+        const val NOTIFICATION_ID = 50871
+        const val OVERLAY_ENGINE_CACHE_KEY = "flutter_claude_dev.overlay_engine"
+
+        @Volatile
+        var activeInstance: KumaOverlayService? = null
+            private set
+    }
+
+    private var windowManager: WindowManager? = null
+    private var flutterView: FlutterView? = null
+    private var flutterEngine: FlutterEngine? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> handleStart(intent)
+            ACTION_STOP -> {
+                stopOverlay()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun handleStart(intent: Intent) {
+        val title = intent.getStringExtra("notificationTitle") ?: "Overlay running"
+        val body = intent.getStringExtra("notificationBody") ?: "Tap to return"
+        startForeground(NOTIFICATION_ID, buildNotification(title, body))
+
+        if (flutterView != null) {
+            // 既に起動中 → リサイズ・移動のみ受ける
+            resize(
+                intent.getIntExtra("width", -1),
+                intent.getIntExtra("height", -1),
+            )
+            moveTo(
+                intent.getIntExtra("x", layoutParams?.x ?: 0),
+                intent.getIntExtra("y", layoutParams?.y ?: 0),
+            )
+            return
+        }
+
+        val entryPoint = intent.getStringExtra("entryPoint") ?: "overlayMain"
+        val width = intent.getIntExtra("width", 64).coerceAtLeast(1)
+        val height = intent.getIntExtra("height", 64).coerceAtLeast(1)
+        val x = intent.getIntExtra("x", 100)
+        val y = intent.getIntExtra("y", 200)
+        val draggable = intent.getBooleanExtra("draggable", false)
+        val clickable = intent.getBooleanExtra("clickable", true)
+
+        // 1) FlutterEngine 生成して指定 entrypoint で起動
+        val engine = FlutterEngine(this)
+        val bundlePath = FlutterInjector.instance().flutterLoader().findAppBundlePath()
+        engine.dartExecutor.executeDartEntrypoint(
+            DartExecutor.DartEntrypoint(bundlePath, entryPoint)
+        )
+        // engine を cache に登録しておくと、デバッガ attach や別 plugin がアクセス可能
+        FlutterEngineCache.getInstance().put(OVERLAY_ENGINE_CACHE_KEY, engine)
+        flutterEngine = engine
+
+        // 2) FlutterView を作って engine を attach
+        val view = FlutterView(this)
+        view.attachToFlutterEngine(engine)
+        flutterView = view
+
+        // 3) WindowManager に追加
+        val flags =
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                (if (!clickable) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val type =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(width, height, type, flags, PixelFormat.TRANSLUCENT)
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = x
+        params.y = y
+        layoutParams = params
+
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager = wm
+        wm.addView(view, params)
+
+        // draggable: 最小限のドラッグ (Dart 側で KumaOverlayBubble を使う想定なので
+        // ここでは offer のみ。draggable=true なら native 側でも追従する)
+        if (draggable) {
+            view.setOnTouchListener(OverlayDragHandler(wm, params, view))
+        }
+
+        activeInstance = this
+    }
+
+    fun resize(width: Int, height: Int) {
+        val params = layoutParams ?: return
+        val wm = windowManager ?: return
+        val view = flutterView ?: return
+        if (width > 0) params.width = width
+        if (height > 0) params.height = height
+        try {
+            wm.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+    }
+
+    fun moveTo(x: Int, y: Int) {
+        val params = layoutParams ?: return
+        val wm = windowManager ?: return
+        val view = flutterView ?: return
+        params.x = x
+        params.y = y
+        try {
+            wm.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // 画面回転を Dart 側に通知 (Plugin 経由で MethodChannel.invokeMethod)
+        KumaOverlayPlugin.instance?.notifyOrientationChanged(newConfig.orientation)
+    }
+
+    private fun stopOverlay() {
+        try {
+            val view = flutterView
+            val wm = windowManager
+            if (view != null && wm != null) {
+                wm.removeView(view)
+            }
+        } catch (_: Exception) {}
+        try {
+            flutterView?.detachFromFlutterEngine()
+        } catch (_: Exception) {}
+        try {
+            flutterEngine?.destroy()
+        } catch (_: Exception) {}
+        FlutterEngineCache.getInstance().remove(OVERLAY_ENGINE_CACHE_KEY)
+        flutterView = null
+        flutterEngine = null
+        windowManager = null
+        layoutParams = null
+        if (activeInstance === this) activeInstance = null
+    }
+
+    override fun onDestroy() {
+        stopOverlay()
+        super.onDestroy()
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(NOTIFICATION_CHANNEL_ID) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                "Floating overlay",
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                description = "Required by Android to keep overlay UI running"
+                setShowBadge(false)
+            }
+        )
+    }
+
+    private fun buildNotification(title: String, body: String): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .build()
+    }
+}
+
+/** native 側で WindowManager 座標を直接動かす最小ドラッグハンドラ。 */
+private class OverlayDragHandler(
+    private val wm: WindowManager,
+    private val params: WindowManager.LayoutParams,
+    private val view: FlutterView,
+) : android.view.View.OnTouchListener {
+    private var initialX = 0
+    private var initialY = 0
+    private var initialTouchX = 0f
+    private var initialTouchY = 0f
+
+    override fun onTouch(v: android.view.View, e: android.view.MotionEvent): Boolean {
+        when (e.action) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                initialX = params.x
+                initialY = params.y
+                initialTouchX = e.rawX
+                initialTouchY = e.rawY
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                params.x = initialX + (e.rawX - initialTouchX).toInt()
+                params.y = initialY + (e.rawY - initialTouchY).toInt()
+                try {
+                    wm.updateViewLayout(view, params)
+                } catch (_: Exception) {}
+            }
+        }
+        return false // pass-through to Flutter so taps still work
+    }
+}
