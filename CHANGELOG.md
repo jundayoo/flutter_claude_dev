@@ -2,6 +2,36 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.7 — landscape で MATCH_PARENT Window が追従しない問題を修正
+
+CommandCRAFT で「縦はフルスクリーンになるが横はならない」報告。
+
+### 原因
+`WindowManager.LayoutParams.MATCH_PARENT` (-1) は本来「画面全体に追従」だが、
+`FLAG_LAYOUT_NO_LIMITS` と組み合わせると WindowManager の sizing 計算が
+画面回転で自動更新されないケースがある。Window は内部で portrait 時の
+サイズを保持したまま「形として MATCH_PARENT だが解決サイズが旧 portrait」
+になる。
+
+### Fixed
+`onConfigurationChanged` で **無条件に `updateViewLayout` を再投** するように
+変更。これで Window を新しい画面サイズに reflow させる:
+```kotlin
+override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    ...
+    flutterView?.post {
+        wm.updateViewLayout(view, params)  // ← 新規追加
+        if (autoClampOnRotation) clampToScreen()
+    }
+}
+```
+
+### Verification
+landscape にすると Window が画面全体 (例: 2520x1080) に追従する。
+`adb shell dumpsys window windows | grep -A 2 commandcraft` で
+mAttrs の幅高さが画面サイズと一致することで確認。
+
 ## 1.8.6 — overlay engine への `GeneratedPluginRegistrant` 自動 attach (重要修正)
 
 v1.8.5 の `autoResizeOverlay` が**実は overlay engine 側で動いていなかった**

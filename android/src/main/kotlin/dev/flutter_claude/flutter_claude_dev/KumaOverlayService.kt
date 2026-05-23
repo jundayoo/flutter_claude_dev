@@ -285,9 +285,18 @@ class KumaOverlayService : Service() {
         super.onConfigurationChanged(newConfig)
         // 画面回転を Dart 側に通知 (Plugin 経由で MethodChannel.invokeMethod)
         KumaOverlayPlugin.instance?.notifyOrientationChanged(newConfig.orientation)
-        // 画面外行き防止: resources が新 config を反映してから clamp
-        if (autoClampOnRotation) {
-            flutterView?.post { clampToScreen() }
+        // (v1.8.7) MATCH_PARENT が回転後に自動追従しない問題への対処。
+        // FLAG_LAYOUT_NO_LIMITS と組み合わせると WindowManager の sizing が
+        // 回転で更新されないケースがあるため、明示的に updateViewLayout を
+        // 再投して Window を新しい画面サイズに reflow させる。
+        flutterView?.post {
+            val params = layoutParams ?: return@post
+            val wm = windowManager ?: return@post
+            val view = flutterView ?: return@post
+            try {
+                wm.updateViewLayout(view, params)
+            } catch (_: Exception) {}
+            if (autoClampOnRotation) clampToScreen()
         }
     }
 
