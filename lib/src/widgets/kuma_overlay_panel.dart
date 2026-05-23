@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../action_registry.dart';
 import '../kuma_interactive.dart';
+import '../kuma_overlay.dart';
 
 /// `KumaOverlayPanel` の状態を外部から制御する controller。
 ///
@@ -85,6 +87,7 @@ class KumaOverlayPanel extends StatefulWidget {
     this.onStateChanged,
     this.tapToToggle = true,
     this.animationDuration = const Duration(milliseconds: 200),
+    this.autoResizeOverlay = true,
   });
 
   final String id;
@@ -109,6 +112,14 @@ class KumaOverlayPanel extends StatefulWidget {
 
   /// AnimatedSize のアニメ時間。
   final Duration animationDuration;
+
+  /// (v1.8.5) Android で動いてるとき、state 切替時に **自動で**
+  /// `KumaOverlay.resize(targetSize)` を呼ぶ。
+  /// これを忘れると Window サイズと Flutter widget tree のサイズが乖離して
+  /// 「バブル描画なのに Window はフルスクリーンのまま、ドラッグで Window
+  /// 全体が動く」現象が起きるため default true。
+  /// `onSizeRequested` も並行で呼ぶので、両方使ってもいい。
+  final bool autoResizeOverlay;
 
   @override
   State<KumaOverlayPanel> createState() => _KumaOverlayPanelState();
@@ -164,6 +175,17 @@ class _KumaOverlayPanelState extends State<KumaOverlayPanel>
     final target = _controller.expanded
         ? widget.expandedSize
         : widget.collapsedSize;
+
+    // (v1.8.5) Android で動いてるなら KumaOverlay.resize を自動で呼ぶ。
+    // Window と widget tree のサイズ乖離を構造的に防ぐ。
+    if (widget.autoResizeOverlay && Platform.isAndroid) {
+      unawaited(Future.microtask(() async {
+        try {
+          await KumaOverlay.resize(target);
+        } catch (_) {}
+      }));
+    }
+
     final cb = widget.onSizeRequested;
     if (cb != null) {
       // OS Window リサイズは async、エラーは握り潰さず再 throw しない (UI 阻害しない)

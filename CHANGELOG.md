@@ -2,6 +2,40 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.5 — `KumaOverlayPanel.autoResizeOverlay` で構造修正
+
+CommandCRAFT の dumpsys で発覚:
+```
+mAttrs={(367,1207)(1078x2520) ty=APPLICATION_OVERLAY ...
+```
+Flutter widget が collapsed (バブル) なのに **Window はフルスクリーンのまま**。
+= `KumaOverlayPanel.onSizeRequested` 接続漏れで `KumaOverlay.resize()` が
+呼ばれず、Window と Flutter tree のサイズが乖離。これでドラッグすると
+**Window 全体が動く** (= バブルが画面外にジャンプする現象)。
+
+### Fixed
+- `KumaOverlayPanel` に **`autoResizeOverlay: bool`** (default `true`) を追加
+  - Android で動いてる時、state 切替時に `KumaOverlay.resize(targetSize)`
+    を **自動で呼ぶ**
+  - `onSizeRequested` も並行で呼ぶので、両方使ってもいい
+  - default true なので CommandCRAFT 側のコード変更不要
+
+### Why default true
+書き忘れによる「Window と widget サイズ乖離」が即重バグ
+(ドラッグ完全に壊れる) なため、明示的に opt-out しない限り常に整合させる。
+
+### Workaround for non-Panel users
+`KumaOverlayPanel` を使わず自前で切替してる場合は、明示的に呼ぶ:
+```dart
+// expand
+ctrl.expand();
+await KumaOverlay.resize(Size.infinite);
+
+// collapse
+ctrl.collapse();
+await KumaOverlay.resize(const Size(64, 64));
+```
+
 ## 1.8.4 — `Size.infinite` でフルスクリーン Window
 
 CommandCRAFT で報告された「フルスクリーンパネルが画面とズレる」問題を

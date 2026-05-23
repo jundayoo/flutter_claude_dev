@@ -1,6 +1,6 @@
 name: flutter_claude_dev
 description: "AI (Claude/Codex/Cursor) と一緒に Flutter アプリを開発するための神経系。HTTP + MCP で実機の観測・操作・エラー解析・視覚指示・視覚回帰までを担う。"
-version: 1.8.4
+version: 1.8.5
 homepage: https://github.com/jundayoo/flutter_claude_dev
 repository: https://github.com/jundayoo/flutter_claude_dev
 
