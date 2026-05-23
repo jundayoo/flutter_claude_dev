@@ -264,4 +264,25 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             mapOf("orientation" to orientation),
         )
     }
+
+    /** Service の native drag handler から bubble event を Dart に push */
+    fun notifyBubbleEvent(type: String, rawX: Float, rawY: Float) {
+        // UI thread でないと MethodChannel が拒否するので post する
+        val act = activity
+        val runnable = Runnable {
+            channel.invokeMethod(
+                "onBubbleEvent",
+                mapOf(
+                    "type" to type,
+                    "rawX" to rawX,
+                    "rawY" to rawY,
+                ),
+            )
+        }
+        if (act != null) {
+            act.runOnUiThread(runnable)
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(runnable)
+        }
+    }
 }

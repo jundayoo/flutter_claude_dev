@@ -71,16 +71,37 @@ class KumaOverlay {
 
   static final _orientationController =
       StreamController<int>.broadcast(onListen: _ensureHandlerInstalled);
+  static final _bubbleEventsController =
+      StreamController<KumaOverlayBubbleEvent>.broadcast(
+    onListen: _ensureHandlerInstalled,
+  );
   static bool _handlerInstalled = false;
 
   static void _ensureHandlerInstalled() {
     if (_handlerInstalled) return;
     _handlerInstalled = true;
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onOrientationChanged') {
-        final args = (call.arguments as Map?)?.cast<String, dynamic>();
-        final o = args?['orientation'] as int? ?? 0;
-        _orientationController.add(o);
+      switch (call.method) {
+        case 'onOrientationChanged':
+          final args = (call.arguments as Map?)?.cast<String, dynamic>();
+          final o = args?['orientation'] as int? ?? 0;
+          _orientationController.add(o);
+          break;
+        case 'onBubbleEvent':
+          final args = (call.arguments as Map?)?.cast<String, dynamic>();
+          if (args != null) {
+            final typeStr = args['type'] as String? ?? 'unknown';
+            final type = KumaOverlayBubbleEventType.values.firstWhere(
+              (t) => t.name == typeStr,
+              orElse: () => KumaOverlayBubbleEventType.unknown,
+            );
+            _bubbleEventsController.add(KumaOverlayBubbleEvent(
+              type: type,
+              rawX: (args['rawX'] as num?)?.toDouble(),
+              rawY: (args['rawY'] as num?)?.toDouble(),
+            ));
+          }
+          break;
       }
       return null;
     });
@@ -91,6 +112,19 @@ class KumaOverlay {
   static Stream<int> get orientationStream {
     _ensureHandlerInstalled();
     return _orientationController.stream;
+  }
+
+  /// (v1.8.8) Native drag handler から push される bubble event の Stream。
+  /// `start(draggable: true)` で起動した時のみ流れる。
+  /// type: `tap` / `longPress` / `dragStart` / `dragMove` / `dragEnd`
+  ///
+  /// 重要: Flutter Listener の `e.position` は **FlutterView 内座標**で、
+  /// `KumaOverlay.moveTo` で view が動くと pointer 座標が逆シフトする
+  /// フィードバックループに陥る。native event は `MotionEvent.rawX/rawY`
+  /// (= OS screen 絶対座標) で取得するためこの問題が構造的に発生しない。
+  static Stream<KumaOverlayBubbleEvent> get bubbleEvents {
+    _ensureHandlerInstalled();
+    return _bubbleEventsController.stream;
   }
 
   /// `SYSTEM_ALERT_WINDOW` permission が既に許可されているか。
@@ -271,6 +305,34 @@ class KumaOverlay {
         await _channel.invokeMethod<bool>('requestNotificationPermission');
     return r ?? false;
   }
+}
+
+/// (v1.8.8) Native side で生成される bubble event。
+enum KumaOverlayBubbleEventType {
+  tap,
+  longPress,
+  dragStart,
+  dragMove,
+  dragEnd,
+  unknown,
+}
+
+class KumaOverlayBubbleEvent {
+  const KumaOverlayBubbleEvent({
+    required this.type,
+    this.rawX,
+    this.rawY,
+  });
+
+  final KumaOverlayBubbleEventType type;
+
+  /// OS screen 絶対座標 (px)。Window 位置と独立。
+  final double? rawX;
+  final double? rawY;
+
+  @override
+  String toString() =>
+      'KumaOverlayBubbleEvent($type, rawX=$rawX, rawY=$rawY)';
 }
 
 /// 端末の物理サイズ / 論理サイズ / density をまとめた値。

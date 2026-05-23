@@ -2,6 +2,65 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.8 — バブル drag を native 完結に (フィードバックループ解消)
+
+CommandCRAFT 側 Claude の正確な分析: `KumaOverlayBubble._onPointerMove` で
+使う `PointerEvent.position` は **FlutterView 内座標**。`KumaOverlay.moveTo`
+で view が動くと pointer の見かけ位置が逆シフトし、計算上の delta が
+打ち消し合う = **フィードバックループ**で「指の半分しか動かない」
+「resize 直後はジャンプ・振動」が発生。
+
+Dart 側でいくら工夫しても `moveTo` が async (MethodChannel 経由) なので
+view 移動 timing をコントロールできず破綻。
+
+### Fixed
+Native 側 (`OverlayDragHandler`) で **drag + tap + longPress を全部完結**
+させる方式に変更:
+- `MotionEvent.rawX/rawY` は OS screen 絶対座標 = Window 移動と独立
+- フィードバックループが構造的に発生しない
+- tap / longPress も native side で判定 (threshold + timer)
+- 各 event は Plugin → Dart の MethodChannel で push
+
+### Added — Dart 側
+- **`KumaOverlay.bubbleEvents`** Stream:
+  - `tap` / `longPress` / `dragStart` / `dragMove` / `dragEnd`
+  - `rawX, rawY` は OS 絶対座標 (px)
+- **`KumaOverlayBubble.useNativeDrag`** (default `true`):
+  - true: native event を listen して callback 発火、Flutter Listener 無し
+  - false: legacy Flutter Listener モード (非推奨、フィードバックループあり)
+
+### Changed
+- `KumaOverlayBubble.onDragDelta` は native mode では **呼ばれない**
+  (互換のため残置するが効果なし)
+- Drag 中の位置追従は **native 側で自動更新** (Dart は何もしなくていい)
+
+### CommandCRAFT 側の移行
+```dart
+// 1. start() に draggable: true を必ず指定
+await KumaOverlay.start(
+  entryPoint: 'overlayMain',
+  size: const Size(64, 64),
+  position: const Offset(100, 200),
+  draggable: true,  // ← native drag handler を有効化
+);
+
+// 2. KumaOverlayBubble は useNativeDrag が default true なので変更不要
+KumaOverlayBubble(
+  id: 'bubble',
+  label: 'バブル',
+  onTap: () => panelCtrl.toggle(),
+  onLongPress: () => /* メニュー */,
+  // onDragDelta は削除して OK (native mode で呼ばれない)
+  child: Container(...),
+)
+```
+
+### Why
+これで「resize / collapse / 連続 drag」全部のケースで構造的に正しい挙動。
+flutter_overlay_window が同様のアプローチを取っていた (= native MotionEvent
+直接処理) のは、これ以外に解決手段がないため。flutter_claude_dev で初めて
+**「Flutter overlay の drag 問題」を構造解消した SDK** になる。
+
 ## 1.8.7 — landscape で MATCH_PARENT Window が追従しない問題を修正
 
 CommandCRAFT で「縦はフルスクリーンになるが横はならない」報告。

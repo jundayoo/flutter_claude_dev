@@ -173,10 +173,23 @@ class KumaOverlayService : Service() {
         windowManager = wm
         wm.addView(view, params)
 
-        // draggable: 最小限のドラッグ (Dart 側で KumaOverlayBubble を使う想定なので
-        // ここでは offer のみ。draggable=true なら native 側でも追従する)
+        // (v1.8.8) draggable=true なら native 側で drag + tap + longPress を
+        // 全部完結させる。MotionEvent.rawX/Y は OS screen 絶対座標なので、
+        // Window 移動と pointer 検出が独立 → フィードバックループが起きない。
+        // tap/longPress は Dart 側に `bubbleEvents` Stream で通知。
         if (draggable) {
-            view.setOnTouchListener(OverlayDragHandler(wm, params, view))
+            view.setOnTouchListener(
+                OverlayDragHandler(
+                    wm = wm,
+                    params = params,
+                    view = view,
+                    densityFactor = resources.displayMetrics.density,
+                    onClamp = { clampToScreen() },
+                    notify = { type, dx, dy ->
+                        KumaOverlayPlugin.instance?.notifyBubbleEvent(type, dx, dy)
+                    },
+                )
+            )
         }
 
         activeInstance = this
@@ -359,16 +372,43 @@ class KumaOverlayService : Service() {
     }
 }
 
-/** native 側で WindowManager 座標を直接動かす最小ドラッグハンドラ。 */
+/**
+ * (v1.8.8) native 側で **drag + tap + longPress を完結**させる handler。
+ *
+ * `MotionEvent.rawX/rawY` は OS screen 絶対座標で、Window が動いても変動
+ * しない (= Flutter で起きてた「view が動くと pointer 座標が逆シフト」の
+ * フィードバックループが構造的に発生しない)。
+ *
+ * tap / longPress 判定:
+ * - tap: 移動 < threshold かつ longPress じゃない up → tap event
+ * - longPress: 移動 < threshold で longPressDuration 経過 → longPress event
+ * - drag: 移動 > threshold で開始 → 各 ACTION_MOVE で Window 更新 + event
+ *
+ * 各 event は Plugin → Dart の MethodChannel で push (`KumaOverlay.bubbleEvents`)。
+ */
 private class OverlayDragHandler(
     private val wm: WindowManager,
     private val params: WindowManager.LayoutParams,
     private val view: FlutterView,
+    private val densityFactor: Float,
+    private val onClamp: () -> Unit,
+    private val notify: (type: String, dx: Float, dy: Float) -> Unit,
+    private val tapThresholdPx: Float = 16f,
+    private val longPressMs: Long = 400L,
 ) : android.view.View.OnTouchListener {
     private var initialX = 0
     private var initialY = 0
     private var initialTouchX = 0f
     private var initialTouchY = 0f
+    private var moved = false
+    private var longPressFired = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val longPressRunnable = Runnable {
+        if (!moved) {
+            longPressFired = true
+            notify("longPress", 0f, 0f)
+        }
+    }
 
     override fun onTouch(v: android.view.View, e: android.view.MotionEvent): Boolean {
         when (e.action) {
@@ -377,15 +417,51 @@ private class OverlayDragHandler(
                 initialY = params.y
                 initialTouchX = e.rawX
                 initialTouchY = e.rawY
+                moved = false
+                longPressFired = false
+                handler.postDelayed(longPressRunnable, longPressMs)
             }
             android.view.MotionEvent.ACTION_MOVE -> {
-                params.x = initialX + (e.rawX - initialTouchX).toInt()
-                params.y = initialY + (e.rawY - initialTouchY).toInt()
-                try {
-                    wm.updateViewLayout(view, params)
-                } catch (_: Exception) {}
+                val dx = e.rawX - initialTouchX
+                val dy = e.rawY - initialTouchY
+                if (!moved &&
+                    (kotlin.math.abs(dx) + kotlin.math.abs(dy) > tapThresholdPx)) {
+                    moved = true
+                    handler.removeCallbacks(longPressRunnable)
+                    notify("dragStart", e.rawX, e.rawY)
+                }
+                if (moved) {
+                    params.x = initialX + dx.toInt()
+                    params.y = initialY + dy.toInt()
+                    try {
+                        wm.updateViewLayout(view, params)
+                    } catch (_: Exception) {}
+                    notify("dragMove", e.rawX, e.rawY)
+                }
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(longPressRunnable)
+                if (moved) {
+                    onClamp()
+                    notify("dragEnd", e.rawX, e.rawY)
+                } else if (!longPressFired) {
+                    notify("tap", e.rawX, e.rawY)
+                }
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPressRunnable)
+                if (moved) {
+                    onClamp()
+                    notify("dragEnd", e.rawX, e.rawY)
+                }
             }
         }
-        return false // pass-through to Flutter so taps still work
+        // (v1.8.8) drag 中は Flutter に event を伝えない (Flutter 側 widget の
+        // GestureDetector が誤反応すると競合する)。tap/longPress も native で
+        // 完結したので Flutter には流さない。
+        // ただし Flutter widget の通常の表示と HitTest は影響なし
+        // (OnTouchListener は View 全体に被せるが Flutter の TextField 等の
+        // フォーカス処理は別ルートで動作する)。
+        return true
     }
 }

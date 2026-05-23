@@ -4,15 +4,20 @@ import 'package:flutter/material.dart';
 
 import '../action_registry.dart';
 import '../kuma_interactive.dart';
+import '../kuma_overlay.dart';
 
 /// フローティングバブルの典型実装。
 ///
-/// 「タップ / 長押し / ドラッグ」を **multi-touch / 一指の混線で暴れない**
-/// 実装で提供。ドラッグ中は最初の pointer ID だけ追跡し、他指は無視する。
-/// 「ドラッグの位置反映」は OS 座標 (WindowManager.LayoutParams.x/y) なので
-/// Flutter 側からは直接更新できない → [onDragDelta] callback で `dx, dy` を
-/// expose し、呼び出し側 (flutter_overlay_window 等) が
-/// `OverlayWindow.updateOverlay(x: x+dx, y: y+dy)` を呼ぶ責務。
+/// (v1.8.8) **デフォルトで native drag モード**。
+/// `KumaOverlay.start(draggable: true)` で起動された native handler が
+/// `MotionEvent.rawX/Y` (OS 絶対座標) で drag / tap / longPress を判定し、
+/// `KumaOverlay.bubbleEvents` Stream 経由でこの widget に通知される。
+/// `e.position` 経由のフィードバックループは構造的に発生しない。
+///
+/// `useNativeDrag: false` にすると旧 Flutter Listener モードに戻る (legacy)。
+/// Flutter Listener モードは `KumaOverlay.start(draggable: false)` 必須、
+/// `onDragDelta` で呼出側が `KumaOverlay.moveTo` を呼ぶ責務 (これは
+/// フィードバックループに陥るため非推奨)。
 ///
 /// ## 典型使い方
 /// ```dart
@@ -53,6 +58,7 @@ class KumaOverlayBubble extends StatefulWidget {
     this.tapMaxDuration = const Duration(milliseconds: 250),
     this.longPressDuration = const Duration(milliseconds: 400),
     this.dragThreshold = 6.0,
+    this.useNativeDrag = true,
   });
 
   final String id;
@@ -82,7 +88,13 @@ class KumaOverlayBubble extends StatefulWidget {
   final Duration longPressDuration;
 
   /// ここまで動いたら drag モードに入る (px、論理座標)。
+  /// `useNativeDrag = true` の時は使われない (native 側で判定)。
   final double dragThreshold;
+
+  /// (v1.8.8) **default true**。native drag handler の event を listen して
+  /// callback を発火する。`KumaOverlay.start(draggable: true)` が前提。
+  /// false にすると旧 Flutter Listener モード (フィードバックループ問題あり)。
+  final bool useNativeDrag;
 
   @override
   State<KumaOverlayBubble> createState() => _KumaOverlayBubbleState();
@@ -148,10 +160,38 @@ class _KumaOverlayBubbleState extends State<KumaOverlayBubble>
     return {'ok': true, 'action': action};
   }
 
+  StreamSubscription<KumaOverlayBubbleEvent>? _bubbleEventSub;
+
   @override
   void initState() {
     super.initState();
     ActionRegistry.instance.register(this);
+    if (widget.useNativeDrag) {
+      _bubbleEventSub = KumaOverlay.bubbleEvents.listen(_onNativeBubbleEvent);
+    }
+  }
+
+  void _onNativeBubbleEvent(KumaOverlayBubbleEvent ev) {
+    switch (ev.type) {
+      case KumaOverlayBubbleEventType.tap:
+        widget.onTap?.call();
+        break;
+      case KumaOverlayBubbleEventType.longPress:
+        (widget.onLongPress ?? widget.onTap)?.call();
+        break;
+      case KumaOverlayBubbleEventType.dragStart:
+        widget.onDragStart?.call();
+        break;
+      case KumaOverlayBubbleEventType.dragMove:
+        // native は位置を直接更新済み。Dart 側で再計算する必要なし。
+        // 互換のため onDragDelta があれば (0,0) で呼ばない (誤動作の元)。
+        break;
+      case KumaOverlayBubbleEventType.dragEnd:
+        widget.onDragEnd?.call();
+        break;
+      case KumaOverlayBubbleEventType.unknown:
+        break;
+    }
   }
 
   @override
@@ -173,6 +213,7 @@ class _KumaOverlayBubbleState extends State<KumaOverlayBubble>
   void dispose() {
     ActionRegistry.instance.unregister(id);
     _longPressTimer?.cancel();
+    _bubbleEventSub?.cancel();
     super.dispose();
   }
 
@@ -255,6 +296,12 @@ class _KumaOverlayBubbleState extends State<KumaOverlayBubble>
 
   @override
   Widget build(BuildContext context) {
+    // (v1.8.8) native drag モードでは Flutter Listener を一切付けない。
+    // native の OnTouchListener が全ての event を吸う (return true)。
+    if (widget.useNativeDrag) {
+      return KeyedSubtree(key: _boundsKey, child: widget.child);
+    }
+    // legacy: Flutter Listener モード (フィードバックループ問題あり、非推奨)
     return KeyedSubtree(
       key: _boundsKey,
       child: Listener(
