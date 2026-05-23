@@ -2,6 +2,43 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.4 — `Size.infinite` でフルスクリーン Window
+
+CommandCRAFT で報告された「フルスクリーンパネルが画面とズレる」問題を
+構造解消。原因は Dart 側で `KumaOverlay.resize()` を呼ばずに Window サイズが
+バブル時のまま (= 64x64dp) 残り、`FLAG_LAYOUT_NO_LIMITS` で widget だけが
+外にはみ出して描画され、見た目はパネルだが「物理 Window 範囲」が小さい状態。
+
+### Added
+- **`Size.infinite` 対応**: `KumaOverlay.start(size: Size.infinite)` /
+  `KumaOverlay.resize(Size.infinite)` で **画面全体 (MATCH_PARENT)** Window に
+  なる。Status bar / nav bar 含む完全フルスクリーン。
+- 個別軸 infinite も可: `Size(double.infinity, 200)` → 幅だけ画面全体、高さ 200dp
+- 内部実装: Dart で `isInfinite` を `-2` センチネルに変換 → Kotlin で
+  `WindowManager.LayoutParams.MATCH_PARENT` (-1) に置換
+
+### Why
+- パネル展開時に明示 size 計算しなくてよくなる (`screenMetrics()` 取得不要)
+- density 違いで微妙にズレることもない (OS が画面に fit)
+- ステータスバー/ナビバー含むかどうか考えなくていい
+
+### Recommended usage
+```dart
+// バブル → パネル (フルスクリーン)
+KumaOverlayPanel(
+  collapsedSize: const Size(64, 64),
+  expandedSize: Size.infinite,
+  onSizeRequested: KumaOverlay.resize,
+  ...
+)
+```
+
+または手動切替:
+```dart
+await KumaOverlay.resize(Size.infinite);   // 展開
+await KumaOverlay.resize(const Size(64, 64)); // バブルに戻す
+```
+
 ## 1.8.3 — バブル移動の 3 つの罠を構造解消
 
 「移動でバグらない」を**構造的に保証**するための補強。

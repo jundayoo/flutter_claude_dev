@@ -84,12 +84,15 @@ class KumaOverlayService : Service() {
 
         val entryPoint = intent.getStringExtra("entryPoint") ?: "overlayMain"
         // v1.8.3: Dart から渡る値は論理 dp として解釈、内部で物理 pixel 化
-        val widthDp = intent.getIntExtra("width", 64).coerceAtLeast(1)
-        val heightDp = intent.getIntExtra("height", 64).coerceAtLeast(1)
+        // v1.8.4: -2 = MATCH_PARENT (フルスクリーン、Size.infinite から変換)
+        val widthDp = intent.getIntExtra("width", 64)
+        val heightDp = intent.getIntExtra("height", 64)
         val xDp = intent.getIntExtra("x", 100)
         val yDp = intent.getIntExtra("y", 200)
-        val width = dpToPx(widthDp)
-        val height = dpToPx(heightDp)
+        val width = if (widthDp == -2) WindowManager.LayoutParams.MATCH_PARENT
+                    else dpToPx(widthDp.coerceAtLeast(1))
+        val height = if (heightDp == -2) WindowManager.LayoutParams.MATCH_PARENT
+                     else dpToPx(heightDp.coerceAtLeast(1))
         val x = dpToPx(xDp)
         val y = dpToPx(yDp)
         val draggable = intent.getBooleanExtra("draggable", false)
@@ -146,13 +149,24 @@ class KumaOverlayService : Service() {
         activeInstance = this
     }
 
-    /** 論理 dp で受けて物理 pixel に変換、WindowManager に反映。 */
+    /**
+     * 論理 dp で受けて物理 pixel に変換、WindowManager に反映。
+     * [widthDp] / [heightDp] に **-2** を渡すと `MATCH_PARENT` (= 画面全体)
+     * として扱う (Size.infinite → -2 で Dart 側から渡す)。
+     * 0 以下 (-1 含む) は「変更しない」のセンチネル。
+     */
     fun resize(widthDp: Int, heightDp: Int) {
         val params = layoutParams ?: return
         val wm = windowManager ?: return
         val view = flutterView ?: return
-        if (widthDp > 0) params.width = dpToPx(widthDp)
-        if (heightDp > 0) params.height = dpToPx(heightDp)
+        when {
+            widthDp == -2 -> params.width = WindowManager.LayoutParams.MATCH_PARENT
+            widthDp > 0 -> params.width = dpToPx(widthDp)
+        }
+        when {
+            heightDp == -2 -> params.height = WindowManager.LayoutParams.MATCH_PARENT
+            heightDp > 0 -> params.height = dpToPx(heightDp)
+        }
         try {
             wm.updateViewLayout(view, params)
         } catch (_: Exception) {}
@@ -199,6 +213,8 @@ class KumaOverlayService : Service() {
         (dp * resources.displayMetrics.density).toInt()
 
     private fun clampParamsInPlace(params: WindowManager.LayoutParams) {
+        // MATCH_PARENT (-1) は画面全体なので clamp 不要 (x/y も無視される)
+        if (params.width <= 0 || params.height <= 0) return
         val metrics = resources.displayMetrics
         val screenW = metrics.widthPixels
         val screenH = metrics.heightPixels

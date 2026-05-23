@@ -120,6 +120,10 @@ class KumaOverlay {
   /// 物理 pixel は plugin 内部で `density` を掛けて自動変換する。
   /// → Flutter の通常 widget と同じ単位で扱える、高 DPI 端末でズレない。
   ///
+  /// [size] に **`Size.infinite`** を渡すと **フルスクリーン**
+  /// (`WindowManager.LayoutParams.MATCH_PARENT`) として扱われる。
+  /// 個別軸だけ infinite (例: `Size(double.infinity, 200)`) も可。
+  ///
   /// [draggable] と `KumaOverlayBubble.onDragDelta` を **両方有効にすると
   /// 移動量が二重になる**ので、どちらか一方だけにする。推奨は
   /// `KumaOverlayBubble` (Flutter 側、widget でカスタマイズ可能)。
@@ -142,8 +146,8 @@ class KumaOverlay {
     }
     final r = await _channel.invokeMethod<bool>('start', {
       'entryPoint': entryPoint,
-      'width': size.width.toInt(),
-      'height': size.height.toInt(),
+      'width': _sizeAxisToWire(size.width),
+      'height': _sizeAxisToWire(size.height),
       'x': position.dx.toInt(),
       'y': position.dy.toInt(),
       'draggable': draggable,
@@ -154,6 +158,13 @@ class KumaOverlay {
       'notificationBody': notificationBody,
     });
     return r ?? false;
+  }
+
+  /// `Size.infinite` の各軸を MATCH_PARENT のセンチネル (-2) に変換。
+  /// 通常値はそのまま int 化して渡す。
+  static int _sizeAxisToWire(double v) {
+    if (v.isInfinite || v.isNaN) return -2;
+    return v.toInt();
   }
 
   /// オーバーレイのフォーカス可否を **動的に** 切替。
@@ -186,11 +197,15 @@ class KumaOverlay {
   }
 
   /// Window サイズを変更。collapsed↔expanded 切替時に呼ぶ。
+  ///
+  /// [size] に `Size.infinite` を渡すと **フルスクリーン**
+  /// (`MATCH_PARENT`) になる。Status bar / nav bar 含む全画面に追従。
+  /// パネル展開時のフルスクリーン UI に最適。
   static Future<bool> resize(Size size) async {
     if (!Platform.isAndroid) return false;
     final r = await _channel.invokeMethod<bool>('resize', {
-      'width': size.width.toInt(),
-      'height': size.height.toInt(),
+      'width': _sizeAxisToWire(size.width),
+      'height': _sizeAxisToWire(size.height),
     });
     return r ?? false;
   }
