@@ -102,6 +102,39 @@ class KumaOverlayService : Service() {
 
         // 1) FlutterEngine 生成して指定 entrypoint で起動
         val engine = FlutterEngine(this)
+
+        // 1a) **GeneratedPluginRegistrant を reflection で呼ぶ**
+        // (v1.8.6 重要修正)
+        // 新規 FlutterEngine には Flutter plugin が自動 attach されない。
+        // MainActivity (FlutterActivity) の場合は内部で自動的に
+        // GeneratedPluginRegistrant.registerWith(engine) が呼ばれるが、
+        // overlay engine ではこれを我々が明示しないと
+        // MethodChannel ベースの全 plugin (KumaOverlay 含む) が
+        // overlay 側から呼べない (no-op で黙殺)。
+        // package 名はアプリのビルド設定で生成されるため、plugin 側からは
+        // reflection でしかアクセスできない。
+        try {
+            val registrantClass = Class.forName(
+                "io.flutter.plugins.GeneratedPluginRegistrant"
+            )
+            val registerMethod = registrantClass.getMethod(
+                "registerWith", FlutterEngine::class.java
+            )
+            registerMethod.invoke(null, engine)
+            android.util.Log.i(
+                "KumaOverlay",
+                "GeneratedPluginRegistrant.registerWith(overlayEngine) OK"
+            )
+        } catch (e: Exception) {
+            android.util.Log.w(
+                "KumaOverlay",
+                "GeneratedPluginRegistrant unavailable: $e. " +
+                    "MethodChannel-based plugins (including KumaOverlay) " +
+                    "will be no-op on overlay engine.",
+                e
+            )
+        }
+
         val bundlePath = FlutterInjector.instance().flutterLoader().findAppBundlePath()
         engine.dartExecutor.executeDartEntrypoint(
             DartExecutor.DartEntrypoint(bundlePath, entryPoint)

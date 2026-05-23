@@ -2,6 +2,54 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.6 — overlay engine への `GeneratedPluginRegistrant` 自動 attach (重要修正)
+
+v1.8.5 の `autoResizeOverlay` が**実は overlay engine 側で動いていなかった**
+構造バグを発見・修正。
+
+### 根本原因
+通常の Flutter アプリは `FlutterActivity` 内部で
+`GeneratedPluginRegistrant.registerWith(engine)` が呼ばれて、
+すべての Plugin が MethodChannel に attach される。
+しかし新規 `FlutterEngine` (overlay engine 等) では誰も呼ばないため、
+**MethodChannel ベースの plugin (`KumaOverlay` を含む) が一切利用不可**になる。
+overlay 側から `KumaOverlay.resize()` を呼んでも no-op で黙殺。
+
+これは `flutter_overlay_window` でも同じ罠を踏みやすい既知問題。
+
+### Fixed
+`KumaOverlayService.kt` の `FlutterEngine` 生成直後に、
+**reflection 経由で `GeneratedPluginRegistrant.registerWith(engine)`** を
+明示呼出。これで overlay engine からも MethodChannel 系 plugin が動く:
+```kotlin
+val registrantClass = Class.forName(
+    "io.flutter.plugins.GeneratedPluginRegistrant"
+)
+val registerMethod = registrantClass.getMethod(
+    "registerWith", FlutterEngine::class.java
+)
+registerMethod.invoke(null, engine)
+```
+
+### 確認方法
+ビルド後、`adb logcat -d "KumaOverlay:I"` で:
+```
+KumaOverlay: GeneratedPluginRegistrant.registerWith(overlayEngine) OK
+```
+が出れば成功。これで `KumaOverlay.resize()` が overlay 側でも効くようになる
+= v1.8.5 の `autoResizeOverlay` も**本当に**動く。
+
+### Note
+これが動かないと:
+- `KumaOverlay.resize/moveTo/setFocusable/...` 全部 overlay engine 側で no-op
+- `KumaOverlayPanel.autoResizeOverlay` が静かに失敗
+- 「flutter_overlay_window と何も変わらない」と感じる挙動になる
+
+### Reflection を使う理由
+`GeneratedPluginRegistrant` はアプリのビルド時にアプリ側で生成される
+クラスで、plugin 自身からは直接 import できない (アプリ依存の存在)。
+reflection で「もしあれば呼ぶ」が標準パターン。
+
 ## 1.8.5 — `KumaOverlayPanel.autoResizeOverlay` で構造修正
 
 CommandCRAFT の dumpsys で発覚:
