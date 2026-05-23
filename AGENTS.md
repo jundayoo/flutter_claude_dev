@@ -148,6 +148,13 @@ scenario:
 | `FLAG_SECURE` のアプリ上に overlay 出せない | 銀行アプリ / Netflix / DRM コンテンツ上に表示されない | 仕様、対処不可。CommandCRAFT (Minecraft) は問題なし |
 | Google Play 審査 | `SYSTEM_ALERT_WINDOW` 使用アプリは詳細説明必須、規則違反でリジェクト | アプリ側責務、SDK 範囲外 |
 
+`KumaOverlay` v1.8.3 で対応済みの **移動の罠**:
+- 高 DPI ズレ → `Size`/`Offset` はすべて **論理 dp** で受ける (内部で density 自動変換)
+- 画面外行きでバブル取り戻せない → `autoClampOnRotation: true` (default) で
+  画面回転時に自動 clamp、手動でも `KumaOverlay.clampToScreen()` 可能
+- `start(draggable: true)` と `KumaOverlayBubble.onDragDelta` の併用 → どちらか
+  一方のみ。推奨は `KumaOverlayBubble` (Flutter 側、カスタマイズ性高い)
+
 ### D-native. 「フローティング自体を flutter_claude_dev で完結させたい」 ★v1.8★
 
 `flutter_overlay_window` の代わりに **`KumaOverlay`** を使う (自前 Kotlin plugin)。

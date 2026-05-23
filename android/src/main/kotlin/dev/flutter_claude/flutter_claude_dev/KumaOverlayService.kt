@@ -42,6 +42,7 @@ class KumaOverlayService : Service() {
     private var flutterView: FlutterView? = null
     private var flutterEngine: FlutterEngine? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var autoClampOnRotation = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,26 +70,32 @@ class KumaOverlayService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification(title, body))
 
         if (flutterView != null) {
-            // 既に起動中 → リサイズ・移動のみ受ける
+            // 既に起動中 → リサイズ・移動のみ受ける (論理 → 物理 pixel 変換あり)
             resize(
                 intent.getIntExtra("width", -1),
                 intent.getIntExtra("height", -1),
             )
             moveTo(
-                intent.getIntExtra("x", layoutParams?.x ?: 0),
-                intent.getIntExtra("y", layoutParams?.y ?: 0),
+                intent.getIntExtra("x", -99999),
+                intent.getIntExtra("y", -99999),
             )
             return
         }
 
         val entryPoint = intent.getStringExtra("entryPoint") ?: "overlayMain"
-        val width = intent.getIntExtra("width", 64).coerceAtLeast(1)
-        val height = intent.getIntExtra("height", 64).coerceAtLeast(1)
-        val x = intent.getIntExtra("x", 100)
-        val y = intent.getIntExtra("y", 200)
+        // v1.8.3: Dart から渡る値は論理 dp として解釈、内部で物理 pixel 化
+        val widthDp = intent.getIntExtra("width", 64).coerceAtLeast(1)
+        val heightDp = intent.getIntExtra("height", 64).coerceAtLeast(1)
+        val xDp = intent.getIntExtra("x", 100)
+        val yDp = intent.getIntExtra("y", 200)
+        val width = dpToPx(widthDp)
+        val height = dpToPx(heightDp)
+        val x = dpToPx(xDp)
+        val y = dpToPx(yDp)
         val draggable = intent.getBooleanExtra("draggable", false)
         val clickable = intent.getBooleanExtra("clickable", true)
         val focusable = intent.getBooleanExtra("focusable", false)
+        autoClampOnRotation = intent.getBooleanExtra("autoClampOnRotation", true)
 
         // 1) FlutterEngine 生成して指定 entrypoint で起動
         val engine = FlutterEngine(this)
@@ -139,26 +146,66 @@ class KumaOverlayService : Service() {
         activeInstance = this
     }
 
-    fun resize(width: Int, height: Int) {
+    /** 論理 dp で受けて物理 pixel に変換、WindowManager に反映。 */
+    fun resize(widthDp: Int, heightDp: Int) {
         val params = layoutParams ?: return
         val wm = windowManager ?: return
         val view = flutterView ?: return
-        if (width > 0) params.width = width
-        if (height > 0) params.height = height
+        if (widthDp > 0) params.width = dpToPx(widthDp)
+        if (heightDp > 0) params.height = dpToPx(heightDp)
         try {
             wm.updateViewLayout(view, params)
         } catch (_: Exception) {}
     }
 
-    fun moveTo(x: Int, y: Int) {
+    /** 論理 dp で受けて物理 pixel に変換、画面内に clamp して反映。 */
+    fun moveTo(xDp: Int, yDp: Int) {
         val params = layoutParams ?: return
         val wm = windowManager ?: return
         val view = flutterView ?: return
-        params.x = x
-        params.y = y
+        // -99999 はセンチネル: 「変更しない」
+        if (xDp != -99999) params.x = dpToPx(xDp)
+        if (yDp != -99999) params.y = dpToPx(yDp)
+        clampParamsInPlace(params)
         try {
             wm.updateViewLayout(view, params)
         } catch (_: Exception) {}
+    }
+
+    /** バブルを画面内に強制 clamp (画面外行きで取り戻せない事故防止)。 */
+    fun clampToScreen() {
+        val params = layoutParams ?: return
+        val wm = windowManager ?: return
+        val view = flutterView ?: return
+        clampParamsInPlace(params)
+        try {
+            wm.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+    }
+
+    /** 物理 pixel での画面サイズと density を取得。 */
+    fun getScreenMetrics(): Map<String, Any> {
+        val metrics = resources.displayMetrics
+        return mapOf(
+            "widthPx" to metrics.widthPixels,
+            "heightPx" to metrics.heightPixels,
+            "density" to metrics.density,
+            "widthDp" to (metrics.widthPixels / metrics.density).toInt(),
+            "heightDp" to (metrics.heightPixels / metrics.density).toInt(),
+        )
+    }
+
+    private fun dpToPx(dp: Int): Int =
+        (dp * resources.displayMetrics.density).toInt()
+
+    private fun clampParamsInPlace(params: WindowManager.LayoutParams) {
+        val metrics = resources.displayMetrics
+        val screenW = metrics.widthPixels
+        val screenH = metrics.heightPixels
+        val maxX = (screenW - params.width).coerceAtLeast(0)
+        val maxY = (screenH - params.height).coerceAtLeast(0)
+        params.x = params.x.coerceIn(0, maxX)
+        params.y = params.y.coerceIn(0, maxY)
     }
 
     /**
@@ -189,6 +236,10 @@ class KumaOverlayService : Service() {
         super.onConfigurationChanged(newConfig)
         // 画面回転を Dart 側に通知 (Plugin 経由で MethodChannel.invokeMethod)
         KumaOverlayPlugin.instance?.notifyOrientationChanged(newConfig.orientation)
+        // 画面外行き防止: resources が新 config を反映してから clamp
+        if (autoClampOnRotation) {
+            flutterView?.post { clampToScreen() }
+        }
     }
 
     private fun stopOverlay() {

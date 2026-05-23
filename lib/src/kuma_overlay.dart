@@ -116,6 +116,16 @@ class KumaOverlay {
   /// - [draggable] true なら native 側でも WindowManager 座標を追従させる
   ///   (Flutter 側で `KumaOverlayBubble` を使うなら false 推奨)
   /// - [clickable] false にすると pass-through (タップが下のアプリに通る)
+  /// **重要**: [size] / [position] の値はすべて **論理 pixel (dp)**。
+  /// 物理 pixel は plugin 内部で `density` を掛けて自動変換する。
+  /// → Flutter の通常 widget と同じ単位で扱える、高 DPI 端末でズレない。
+  ///
+  /// [draggable] と `KumaOverlayBubble.onDragDelta` を **両方有効にすると
+  /// 移動量が二重になる**ので、どちらか一方だけにする。推奨は
+  /// `KumaOverlayBubble` (Flutter 側、widget でカスタマイズ可能)。
+  ///
+  /// [autoClampOnRotation] true (default) で画面回転時に自動で画面内 clamp。
+  /// バブルが画面外に消えて取り戻せなくなる事故を防ぐ。
   static Future<bool> start({
     String entryPoint = 'overlayMain',
     Size size = const Size(64, 64),
@@ -123,6 +133,7 @@ class KumaOverlay {
     bool draggable = false,
     bool clickable = true,
     bool focusable = false,
+    bool autoClampOnRotation = true,
     String notificationTitle = 'Overlay running',
     String notificationBody = 'Tap to return to app',
   }) async {
@@ -138,6 +149,7 @@ class KumaOverlay {
       'draggable': draggable,
       'clickable': clickable,
       'focusable': focusable,
+      'autoClampOnRotation': autoClampOnRotation,
       'notificationTitle': notificationTitle,
       'notificationBody': notificationBody,
     });
@@ -208,6 +220,30 @@ class KumaOverlay {
     return r ?? false;
   }
 
+  /// バブルを画面内に強制的に押し戻す (画面外に消えた時の救済)。
+  /// 画面回転時は `autoClampOnRotation: true` で自動的に呼ばれる。
+  static Future<bool> clampToScreen() async {
+    if (!Platform.isAndroid) return false;
+    final r = await _channel.invokeMethod<bool>('clampToScreen');
+    return r ?? false;
+  }
+
+  /// 画面の物理サイズ・論理サイズ・density を取得。
+  /// バブル位置計算 (画面右端 / 中央寄せなど) に使う。
+  static Future<KumaOverlayScreenMetrics?> screenMetrics() async {
+    if (!Platform.isAndroid) return null;
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('screenMetrics');
+    if (raw == null) return null;
+    final m = raw.cast<String, dynamic>();
+    return KumaOverlayScreenMetrics(
+      widthPx: (m['widthPx'] as num).toInt(),
+      heightPx: (m['heightPx'] as num).toInt(),
+      density: (m['density'] as num).toDouble(),
+      widthDp: (m['widthDp'] as num).toInt(),
+      heightDp: (m['heightDp'] as num).toInt(),
+    );
+  }
+
   /// `POST_NOTIFICATIONS` permission をランタイム取得 (API 33+)。
   /// ユーザー許可ダイアログを出して、結果を bool で返す。
   /// API 32 以下では即 true。
@@ -220,4 +256,33 @@ class KumaOverlay {
         await _channel.invokeMethod<bool>('requestNotificationPermission');
     return r ?? false;
   }
+}
+
+/// 端末の物理サイズ / 論理サイズ / density をまとめた値。
+class KumaOverlayScreenMetrics {
+  const KumaOverlayScreenMetrics({
+    required this.widthPx,
+    required this.heightPx,
+    required this.density,
+    required this.widthDp,
+    required this.heightDp,
+  });
+
+  final int widthPx;
+  final int heightPx;
+  final double density;
+  final int widthDp;
+  final int heightDp;
+
+  /// 論理 pixel での画面サイズ。`KumaOverlay.start(position: ...)` 等の
+  /// 値計算に使う。
+  Size get logicalSize => Size(widthDp.toDouble(), heightDp.toDouble());
+
+  /// 物理 pixel での画面サイズ。
+  Size get physicalSize => Size(widthPx.toDouble(), heightPx.toDouble());
+
+  @override
+  String toString() =>
+      'KumaOverlayScreenMetrics(${widthDp}x${heightDp}dp / '
+      '${widthPx}x${heightPx}px / density=$density)';
 }

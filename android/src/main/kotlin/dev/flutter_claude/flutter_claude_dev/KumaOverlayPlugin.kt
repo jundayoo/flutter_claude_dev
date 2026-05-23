@@ -138,6 +138,8 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                     putExtra("notificationBody",
                         (args["notificationBody"] as? String) ?: "Tap to return to app")
                     putExtra("focusable", (args["focusable"] as? Boolean) ?: false)
+                    putExtra("autoClampOnRotation",
+                        (args["autoClampOnRotation"] as? Boolean) ?: true)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     ctx.startForegroundService(intent)
@@ -174,6 +176,28 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             }
 
             "isRunning" -> result.success(KumaOverlayService.activeInstance != null)
+
+            "clampToScreen" -> {
+                KumaOverlayService.activeInstance?.clampToScreen()
+                result.success(true)
+            }
+
+            "screenMetrics" -> {
+                val active = KumaOverlayService.activeInstance
+                if (active != null) {
+                    result.success(active.getScreenMetrics())
+                } else {
+                    // Service 起動前でも metrics は取れる (application context 経由)
+                    val metrics = ctx.resources.displayMetrics
+                    result.success(mapOf(
+                        "widthPx" to metrics.widthPixels,
+                        "heightPx" to metrics.heightPixels,
+                        "density" to metrics.density,
+                        "widthDp" to (metrics.widthPixels / metrics.density).toInt(),
+                        "heightDp" to (metrics.heightPixels / metrics.density).toInt(),
+                    ))
+                }
+            }
 
             "setFocusable" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()

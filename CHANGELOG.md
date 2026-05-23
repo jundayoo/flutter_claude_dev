@@ -2,6 +2,35 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.3 — バブル移動の 3 つの罠を構造解消
+
+「移動でバグらない」を**構造的に保証**するための補強。
+
+### Fixed
+- **高 DPI 端末でのバブル位置ズレ**
+  - `KumaOverlay.start()` / `resize()` / `moveTo()` の引数を **論理 dp** として扱うよう変更
+  - Plugin 内部 (Kotlin) で `displayMetrics.density` を掛けて物理 pixel に自動変換
+  - 結果: Flutter widget と同じ単位で扱える、density 違いを意識しなくていい
+- **画面回転でバブルが画面外に消える**
+  - `KumaOverlay.start(autoClampOnRotation: true)` (default) で回転時に自動 clamp
+  - 内部で `onConfigurationChanged` を hook、新 config 反映後に画面内に押し戻す
+- **`start(draggable: true)` と `KumaOverlayBubble.onDragDelta` 同時利用で倍速移動**
+  - ドキュメントで明示「どちらか一方」
+  - 推奨は `KumaOverlayBubble` (Flutter 側、カスタマイズ性高い)
+  - `start()` doccomment に注意書き
+
+### Added
+- **`KumaOverlay.clampToScreen()`** — 手動でも呼べる救済 API
+- **`KumaOverlay.screenMetrics()`** — 物理/論理サイズ + density 取得
+- **`KumaOverlayScreenMetrics`** クラス (logicalSize / physicalSize / density)
+
+### Breaking?
+論理 dp への切替は API シグネチャは同じ (`Size` / `Offset` のまま) なので
+**呼び出し側コードの変更不要**。ただし、これまで物理 pixel のつもりで値を
+渡してた場合は数値が変わる (例: density=3.0 端末で `Size(192, 192)` を
+渡していた場合、v1.8.2 までは 192px、v1.8.3 からは 576px 相当の表示)。
+実機テスト前のバージョン (v1.8.0-v1.8.2) で運用してた場合は実害なし。
+
 ## 1.8.2 — `POST_NOTIFICATIONS` 取得 + OS 制約ドキュメント
 
 Android 13+ (API 33+) で `POST_NOTIFICATIONS` がランタイム permission に
