@@ -43,6 +43,7 @@ class KumaOverlayService : Service() {
     private var flutterEngine: FlutterEngine? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var autoClampOnRotation = true
+    private var dragHandler: OverlayDragHandler? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -178,21 +179,43 @@ class KumaOverlayService : Service() {
         // Window 移動と pointer 検出が独立 → フィードバックループが起きない。
         // tap/longPress は Dart 側に `bubbleEvents` Stream で通知。
         if (draggable) {
-            view.setOnTouchListener(
-                OverlayDragHandler(
-                    wm = wm,
-                    params = params,
-                    view = view,
-                    densityFactor = resources.displayMetrics.density,
-                    onClamp = { clampToScreen() },
-                    notify = { type, dx, dy ->
-                        KumaOverlayPlugin.instance?.notifyBubbleEvent(type, dx, dy)
-                    },
-                )
-            )
+            setDraggable(true)
         }
 
         activeInstance = this
+    }
+
+    /**
+     * (v1.8.9) draggable を動的切替。
+     * - true: native drag handler が view の touch を全部吸う (バブル時用)
+     * - false: handler を外して Flutter 側に touch event が届く
+     *   (パネル展開時、内部の ScrollView や TextField がタップで動くため必須)
+     *
+     * `KumaOverlayPanel.autoDraggable` (default true) が state 切替時に
+     * これを自動呼出するので、典型運用ではユーザーが直接触らなくていい。
+     */
+    fun setDraggable(enabled: Boolean) {
+        val view = flutterView ?: return
+        val wm = windowManager ?: return
+        val params = layoutParams ?: return
+        if (enabled) {
+            if (dragHandler != null) return // 既に attached
+            val handler = OverlayDragHandler(
+                wm = wm,
+                params = params,
+                view = view,
+                densityFactor = resources.displayMetrics.density,
+                onClamp = { clampToScreen() },
+                notify = { type, dx, dy ->
+                    KumaOverlayPlugin.instance?.notifyBubbleEvent(type, dx, dy)
+                },
+            )
+            view.setOnTouchListener(handler)
+            dragHandler = handler
+        } else {
+            view.setOnTouchListener(null)
+            dragHandler = null
+        }
     }
 
     /**

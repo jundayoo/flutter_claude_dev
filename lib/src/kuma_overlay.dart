@@ -201,6 +201,25 @@ class KumaOverlay {
     return v.toInt();
   }
 
+  /// (v1.8.9) オーバーレイの native drag handler を **動的に** on/off。
+  /// - `true`: バブル時用。native side で drag + tap + longPress を全部吸い、
+  ///   `bubbleEvents` Stream に通知。ただし**内部の Flutter widget の
+  ///   GestureDetector / ScrollView / TextField は動かない** (event 全吸い)。
+  /// - `false`: パネル展開時用。native handler 外して Flutter に event が
+  ///   届く。スクロール / TextField / 内部ボタン全部正常動作。
+  ///
+  /// `KumaOverlayPanel.autoDraggable` (default true) が state 切替時に
+  /// 自動で切替えるので、典型運用では直接呼ばなくていい。
+  ///
+  /// `start(draggable: true)` で立ち上げた場合のみ意味がある。
+  static Future<bool> setDraggable(bool enabled) async {
+    if (!Platform.isAndroid) return false;
+    final r = await _channel.invokeMethod<bool>('setDraggable', {
+      'enabled': enabled,
+    });
+    return r ?? false;
+  }
+
   /// オーバーレイのフォーカス可否を **動的に** 切替。
   /// - `true`: IME 入力 / テキスト選択 / コピー&ペーストが有効。
   ///   その代わり下のアプリへの透過操作はできなくなる。

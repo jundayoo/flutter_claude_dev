@@ -2,6 +2,44 @@
 
 すべて Semantic Versioning ベース。
 
+## 1.8.9 — パネル展開時のスクロール / TextField 死亡を修正
+
+v1.8.8 で native drag handler の `onTouch` が `return true` で **全 touch
+event を吸う** ように変えた結果、パネル内部の ScrollView / TextField /
+ボタン等が動かなくなる重大バグ発覚。CommandCRAFT で「横画面でパネル内
+スクロールできない」報告。
+
+### Fixed
+- **`KumaOverlay.setDraggable(bool)`** API 追加。native drag handler を
+  動的に on/off できる。
+- **`KumaOverlayPanel.autoDraggable`** (default `true`) で、state 切替時に
+  **collapsed のみ draggable 有効**、expanded では無効化。
+- これでパネル展開中は touch event が通常通り Flutter に届く
+  = ScrollView / TextField / 内部ボタン全部動く。
+
+### Default `true` の理由
+書き忘れによる「パネル内 UI 全死亡」が即体感バグなため、明示 opt-out
+しない限り常に整合させる。
+
+### CommandCRAFT 側の対応
+`KumaOverlayPanel` を使ってる限り、コード変更不要。flutter run で
+v1.8.9 反映 → 自動的にパネル内スクロール等が動くようになる。
+
+`KumaOverlayPanel` を使わず自前で切替してる場合:
+```dart
+// expand
+ctrl.expand();
+await KumaOverlay.setDraggable(false);  // 内部 event を Flutter に流す
+await KumaOverlay.setFocusable(true);   // IME / コピペ用
+await KumaOverlay.resize(Size.infinite);
+
+// collapse
+ctrl.collapse();
+await KumaOverlay.setDraggable(true);   // バブルドラッグ復活
+await KumaOverlay.setFocusable(false);
+await KumaOverlay.resize(const Size(64, 64));
+```
+
 ## 1.8.8 — バブル drag を native 完結に (フィードバックループ解消)
 
 CommandCRAFT 側 Claude の正確な分析: `KumaOverlayBubble._onPointerMove` で

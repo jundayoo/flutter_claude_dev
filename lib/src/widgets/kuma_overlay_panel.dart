@@ -88,6 +88,7 @@ class KumaOverlayPanel extends StatefulWidget {
     this.tapToToggle = true,
     this.animationDuration = const Duration(milliseconds: 200),
     this.autoResizeOverlay = true,
+    this.autoDraggable = true,
   });
 
   final String id;
@@ -120,6 +121,15 @@ class KumaOverlayPanel extends StatefulWidget {
   /// 全体が動く」現象が起きるため default true。
   /// `onSizeRequested` も並行で呼ぶので、両方使ってもいい。
   final bool autoResizeOverlay;
+
+  /// (v1.8.9) state 切替時に native drag handler を **collapsed のみ有効**
+  /// にする。expanded (パネル展開) ではドラッグ無効 + Flutter event が
+  /// 通常通り流れる → ScrollView / TextField / 内部ボタンが動く。
+  ///
+  /// default `true`。これを false にすると、パネル展開時もバブルドラッグ
+  /// handler が touch を全吸いするため、パネル内部のスクロール等が死ぬ。
+  /// (`start(draggable: true)` で起動した場合のみ意味がある)
+  final bool autoDraggable;
 
   @override
   State<KumaOverlayPanel> createState() => _KumaOverlayPanelState();
@@ -182,6 +192,16 @@ class _KumaOverlayPanelState extends State<KumaOverlayPanel>
       unawaited(Future.microtask(() async {
         try {
           await KumaOverlay.resize(target);
+        } catch (_) {}
+      }));
+    }
+
+    // (v1.8.9) collapsed のみ draggable 有効。expanded では Flutter に
+    // event を流して内部 ScrollView / TextField を動かす。
+    if (widget.autoDraggable && Platform.isAndroid) {
+      unawaited(Future.microtask(() async {
+        try {
+          await KumaOverlay.setDraggable(!_controller.expanded);
         } catch (_) {}
       }));
     }

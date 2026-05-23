@@ -206,6 +206,13 @@ class KumaOverlayPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 result.success(true)
             }
 
+            "setDraggable" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()
+                val enabled = (args["enabled"] as? Boolean) ?: false
+                KumaOverlayService.activeInstance?.setDraggable(enabled)
+                result.success(true)
+            }
+
             "hasNotificationPermission" -> {
                 result.success(hasNotificationPermission())
             }
